@@ -3,6 +3,24 @@
 # and change the SHA in BOTH Dockerfile and Dockerfile.worker, and in THIRD-PARTY-NOTICES.md (tests/test_dockerfiles.py checks they match).
 ARG HOLOSTUDIO3D_REF=ed0cd3fab554fa95e0c6f54e80a89b2b09291ef7
 
+# tsMuxeR (Apache-2.0) writes the folders of a Blu-ray movie disc; built from a pinned commit (tag 2.7.0).
+# To bump: git ls-remote https://github.com/justdan96/tsMuxer.git, and change THIRD-PARTY-NOTICES.md too.
+FROM debian:trixie-slim AS tsmuxer-build
+ARG TSMUXER_REF=f06ac394c55ccee1cb76ae54f4636532a2d10253
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates git g++ cmake make pkg-config zlib1g-dev libfreetype-dev \
+    && rm -rf /var/lib/apt/lists/*
+RUN git init -q /src \
+ && git -C /src fetch -q --depth 1 https://github.com/justdan96/tsMuxer.git "$TSMUXER_REF" \
+ && git -C /src checkout -q FETCH_HEAD \
+ && test "$(git -C /src rev-parse HEAD)" = "$TSMUXER_REF" \
+ && cmake -S /src -B /build -DCMAKE_BUILD_TYPE=Release \
+ && cmake --build /build --parallel "$(nproc)" --target tsmuxer \
+ && mkdir -p /out/notices \
+ && strip -o /out/tsMuxeR /build/tsMuxer/tsmuxer \
+ && cp /src/LICENSE /out/notices/LICENSE \
+ && echo "$TSMUXER_REF" > /out/notices/COMMIT
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS dotnet-build
 # Re-declared without a value: inherits the global default above (or a --build-arg)
 ARG HOLOSTUDIO3D_REF
@@ -71,9 +89,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     xorriso \
     dvd+rw-tools \
     dvdauthor \
+    cdrdao \
     qpxtool \
     eject \
     ffmpeg \
+    libfreetype6 \
     assimp-utils \
     libicu76 \
     libgomp1 \
@@ -91,6 +111,10 @@ RUN git init -q /opt/disc-probe \
  && echo "$DISC_PROBE_REF" > /usr/share/doc/holoburn/disc-probe/COMMIT \
  && rm -rf /opt/disc-probe/.git
 LABEL io.holoburn.disc-probe.ref=$DISC_PROBE_REF
+
+# tsMuxeR, run as a separate program (app/bluray_video.py)
+COPY --from=tsmuxer-build /out/tsMuxeR /usr/local/bin/tsMuxeR
+COPY --from=tsmuxer-build /out/notices/ /usr/share/doc/holoburn/tsmuxer/
 
 # Record which HoloStudio3D build the CLIs came from (shown in Settings, compared with the worker's)
 ARG HOLOSTUDIO3D_REF

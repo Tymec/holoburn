@@ -289,7 +289,7 @@ ACTION_ARGS: dict[str, dict[str, tuple[str, ...]]] = {
     },
     "mixtape": {
         "config": ("preset", "enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb",
-                   "dvd_player", "tv", "aspect", "keep_originals"),
+                   "dvd_player", "cd_player", "tv", "aspect", "keep_originals"),
         "add_from_library": ("preset", "library_item_id", "folder"), "add_file": ("preset", "folder", *_UPLOAD),
         "update_file": ("preset", "file_id", "folder", "name"),
     },
@@ -1001,14 +1001,14 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
     @tool("mixtape", "Mixtape staging",
           "Stage data files for ISOs. config; add_from_library "
           "(library_item_id); add_file (url or data_base64+filename; url max 1 GiB); update_file "
-          "(file_id, folder, name). dvd_player: DVD-Video too.",
+          "(file_id, folder, name). dvd_player: DVD-Video too. cd_player: songs as audio CD tracks.",
           _obj({
               "action": _s("What to do", enum=["config", "add_from_library", "add_file", "update_file"]),
               "preset": _s("Disc preset", maxLength=80),
               "enabled": _b("For new ISOs"), "include_guide": _b("Add a guide"), "include_playlist": _b("And a playlist"),
               "volume_label": _s("Volume label", maxLength=32), "zone": _s("Ring", enum=["outer", "inner", "both"]),
               "outer_max_mb": {"type": "number"}, "inner_max_mb": {"type": "number"},
-              "dvd_player": {"type": "boolean"}, "keep_originals": {"type": "boolean"},
+              "dvd_player": {"type": "boolean"}, "cd_player": {"type": "boolean"}, "keep_originals": {"type": "boolean"},
               "tv": {"enum": ["pal", "ntsc"]}, "aspect": {"enum": ["16:9", "4:3"]},
               "library_item_id": _s("Library item", maxLength=120), "file_id": _s("Staged file", maxLength=40),
               "folder": _s("Or auto", maxLength=80), "name": _s("File name", maxLength=200),
@@ -1019,7 +1019,7 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
         action = args["action"]
         preset = args.get("preset") or default_preset()
         if action == "config":
-            keys = ("enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb", "dvd_player", "tv", "aspect", "keep_originals")
+            keys = ("enabled", "volume_label", "zone", "include_guide", "include_playlist", "outer_max_mb", "inner_max_mb", "dvd_player", "cd_player", "tv", "aspect", "keep_originals")
             kw = {k: args[k] for k in keys if k in args}
             return await call_endpoint(srv.api_mixtape_update_config, preset=preset, **kw)
         if action == "add_from_library":

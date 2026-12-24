@@ -1,6 +1,8 @@
 # Discs that play natively: Blu-ray movie and audio CD
 
-Status: research only, December 2026. No app code is written, no disc has been burned or tried in a player.
+Status: December 2026. The code is written up to CD-3 for audio CDs, and BD-1, BD-2 and the core of BD-4 for movies (see
+"Build order"), all without a UI. No disc has been burned or
+tried in a player, and nothing here has run on a real drive.
 
 The wish: a disc with a picture on it that a normal player also plays, with no computer. Two cases: **A**, a movie on a
 BD-R for a PS3 and stand-alone Blu-ray players; **B**, music on a CD for a CD player or car stereo. The same idea for
@@ -73,6 +75,7 @@ N is the last sector: 12,219,391 on a 25 GB BD-R. A sector is 2 KiB, a cluster i
 | before N-256 | 1 or 2 | file entry of the metadata mirror, and the mirror itself |
 | N-256 | 381,847 | anchor (last sector of this cluster) |
 | N-255 to N-250 | 381,848 | reserve volume descriptors |
+| N-15 to N-1 | 381,855 | our disc ID (see "BD-4 as built") |
 | N | 381,855 | anchor |
 | all other clusters | | picture |
 
@@ -274,7 +277,7 @@ Picture runs from the given radius to 56.8 mm (built-in presets). The 3 s gap is
 | 30 min | 39.8 mm | 17.0 mm | 62 % | 40.8 mm | 59 % | 40.9 mm |
 | 40 min | 43.8 mm | 13.0 mm | 50 % | 45.0 mm | 46 % | 44.7 mm |
 | 45 min | 45.6 mm | 11.2 mm | 44 % | 46.9 mm | 39 % | 46.5 mm |
-| 50 min | 47.4 mm | 9.4 mm | 37 % | 48.8 mm | 32 % | 48.3 mm |
+| 50 min | 47.4 mm | 9.4 mm | 37 % | 48.7 mm | 32 % | 48.3 mm |
 | 60 min | 50.7 mm | 6.1 mm | 25 % | 52.3 mm | 19 % | 51.5 mm |
 | 70 min | 53.9 mm | 2.9 mm | 12 % | 55.6 mm | 5 % | 54.6 mm |
 | 75 min | 55.4 mm | 1.4 mm | 6 % | does not fit | | 56.1 mm |
@@ -291,13 +294,48 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
 |---|---|---|
 | **CD-1** | Turn songs into CD audio, track list, minutes and radius maths | Unit tests: lengths are whole sectors (2352 bytes), radii match the table above |
 | **CD-2** | Cut the picture track out of the full CD image, write the gaps and the cdrdao TOC file | Bytes equal the same sectors of the full image; `cdrdao show-toc`; `cd-info` on a BIN/CUE of the same layout |
-| **CD-3** | cdrdao as a burn engine, laser-off run, Docker image, `THIRD-PARTY-NOTICES.md` | Command-line tests and the mock drive |
+| **CD-3** | cdrdao as a burn engine, laser-off run, Docker image, `THIRD-PARTY-NOTICES.md` | Command-line tests and the mock drive. **Built**, see below |
 | **CD-4** | "Plays in a CD player" in the Mixtape tab, REST API and MCP, with the noise warning | UI and server tests on the mock drive |
 | **BD-1** | UDF 2.50 writer with nested folders, no UI | Tiny images: own reader, `udfinfo`, `bd_info`; compare with a tsMuxeR ISO |
 | **BD-2** | tsMuxeR in Docker (amd64 and arm64), rules for copy or re-encode | A 6-second clip: `ffprobe`, `bd_list_titles` |
 | **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged |
-| **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster |
+| **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster. **Core built**, see below; no route yet |
 | **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive |
+
+**CD-3 as built** (`app/audio_cd.py`, `burn_iso` in `app/server.py`, `app/mock_drive/cdrdao.py`):
+
+- `make_audio_cd()` turns a finished CD output and its songs into this kind of disc. The output keeps its full-disc image and
+  gets `audio-cd/` (`trackNN.raw`, `picture.bin`, `disc.toc`) and an `audio_cd` part in `meta.json`. No route calls it yet: CD-4.
+- The burn always uses cdrdao, whatever engine is asked for. HoloBurn never passes `--eject`, `--reload`, `--overburn` or `--force`.
+- **cdrdao can move the tray by itself.** When the disc is not blank it asks for Enter, takes a closed input for a yes, then opens
+  and closes the tray. So only a blank CD is accepted (a used CD-RW is refused too), the input stays open with nothing written to
+  it, and HoloBurn stops cdrdao when that question appears.
+- The disc ID is in the last sectors of the image, so 150 empty sectors come after it. The reader looks there on a CD whose last
+  sectors have no ID.
+- The laser-off run (`cdrdao simulate`) works on the mock drive only. The app refuses it on a real drive, because a CD-R was
+  really written by a laser-off run on 2026-12-19. The run asked for under "Drive risk" is therefore still open.
+- CD-TEXT is always asked for (`generic-mmc:0x10`). On a drive that cannot write it, cdrdao may fail at the start. **guess**
+
+**BD-4 as built** (`app/bluray_disc.py`; no route, API or UI calls it yet):
+
+- `plan_movie_disc()` says where a movie would lie, from the file list or from one estimated size. `splice_movie_into_iso()`
+  writes a BDMV folder into a finished picture image and returns a manifest of what was written where. The movie goes in
+  the outer or inner ring, or in a middle ring from a given sector.
+- Only an image of the full 12,219,392 sectors is accepted, because the last anchor must be at the real end of the disc.
+  Compact and Lab Slice images are refused, and so is an image that already holds a Mixtape or a movie.
+- Files lie in one run: small files, the film, then the `BACKUP` copies, so one scratch is unlikely to hit a file and its copy.
+- **Disc ID and last anchor share the last cluster.** The anchor needs only sector N, and the ID reader takes any valid record
+  in the last 32 sectors. So N-31 to N-16 are zeros, N-15 to N-1 hold the ID (480 copies, not 512) and N holds the anchor.
+  The reader is unchanged. `stamp_iso` and `swap_serial` in `app/disc_id.py` now keep the last sector when it is a valid UDF
+  anchor for that sector number. All three anchors stay valid after a stamp.
+- The burn code still skips the ID and the serial on every BD-R. BD-5 must let movie discs through.
+- **UDF only**, as on pressed movie discs. The picture image's own small ISO 9660 view is in cluster 0, which UDF replaces.
+- By default the work is done in a copy (`<name>.iso.part`, 25 GB of free space) that replaces the image at the end, as the
+  Mixtape does with `atomic=True`. `atomic=False` writes into the image itself. Cluster 0 is then cleared and marked first and
+  written last, so an image that stopped halfway has no file system and is refused later.
+- **Checked** on an 8 MB "disc" with a real 6-second film: `udfinfo`, `bd_info` and `bd_list_titles` read it, and 7-Zip unpacks
+  every file unchanged. 7-Zip also reports "Headers Error" (exit code 2), because it expects only zeros between the anchors at
+  N-256 and N, and we have picture and the ID there. **guess**: players do not care, as libudfread does not look there.
 
 If tsMuxeR does not build on arm64 in BD-2, offer the Blu-ray part only on amd64.
 libdvdnav is no help here, it only reads DVD-Video.

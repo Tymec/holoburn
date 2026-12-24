@@ -25,9 +25,15 @@ The media ID is written at burn time, next to the serial (the ISO file carries n
 it will get). Version stays 1: a record from before the media ID existed has zeros at 38..59, which a reader takes
 as "no media ID", and an older reader ignores those bytes. A media ID tells which spindle a disc came from.
 
-Only DVD images are stamped. A BD-R image is not: its bytes are shuffled by the Blu-ray error correction before
-they reach the track, so the last ISO sectors do not lie at the outer rim in file order (the same open question
-as `_stream_bdr_iso`). Nothing here changes picture data: stamp_iso writes only a tail that is all zero (or already
+Only DVD and CD images, and Blu-ray movie discs (bluray_disc.py), are stamped. Another BD-R image is not: its bytes are
+shuffled by the Blu-ray error correction before they reach the track, so the last ISO sectors do not lie at the outer rim
+in file order (the same open question as `_stream_bdr_iso`).
+
+A Blu-ray movie disc needs a UDF anchor in its very last sector. The block then has its records in the 15 sectors before
+it, and the last sector keeps the anchor. The reader needs nothing special: it takes any valid record in the last
+READ_SECTORS sectors.
+
+Nothing here changes picture data: stamp_iso writes only a tail that is all zero (or already
 holds a record). The generators keep that strip free (dvd_geometry.reserve_preset and the --fill-sectors of the 2D
 solver, with the image padded back to full length by the server), so a build whose picture still reaches it FAILS
 instead of going out without an ID (server._stamp_generated_iso).
@@ -36,6 +42,7 @@ instead of going out without an ID (server._stamp_generated_iso).
 from __future__ import annotations
 
 import base64
+import binascii
 import collections
 import ctypes
 import fcntl
@@ -133,6 +140,23 @@ def build_tail_block(iso_id: str, disc_serial: Optional[str] = None, hint: str =
     return make_record(iso_id, disc_serial, hint, media_id) * (RECORDS_PER_SECTOR * sectors)
 
 
+def _anchor(tail: bytes, total_sectors: int) -> bytes:
+    """The last sector of `tail` (the end of an image of `total_sectors`) if it is a valid UDF anchor for that place
+    (ECMA-167 3/7.2 and 3/10.2), else b"". Tag, checksum, CRC and sector number together are never picture data."""
+    sector = tail[-SECTOR_SIZE:]
+    if len(sector) < SECTOR_SIZE or sector[:2] != b"\x02\x00" or sector[4] != (sum(sector[:16]) - sector[4]) % 256:
+        return b""
+    crc, crc_len, where = (int.from_bytes(sector[a:b], "little") for a, b in ((8, 10), (10, 12), (12, 16)))
+    if crc_len != 496 or where != total_sectors - 1 or binascii.crc_hqx(sector[16 : 16 + crc_len], 0) != crc:
+        return b""
+    return sector
+
+
+def _with_anchor(block: bytes, anchor: bytes) -> bytes:
+    """The stamp block with the image's UDF anchor (or b"") kept as its last sector."""
+    return block[: len(block) - len(anchor)] + anchor
+
+
 def parse_record(buf: bytes) -> Optional[DiscId]:
     """The record in 64 bytes, or None when the magic, version, IDs or CRC are wrong."""
     if len(buf) != RECORD_SIZE or buf[:4] != MAGIC or buf[4] != VERSION:
@@ -223,6 +247,28 @@ def _sg_cmd(fd: int, cdb: bytes, length: int) -> bytes:
     return buf.raw[: length - max(0, hdr.resid)]
 
 
+CD_MAX_SECTORS = 99 * 60 * 75  # no CD is longer
+POST_GAP_SECTORS = 150  # empty sectors after the picture track of an audio CD (audio_cd.py)
+
+
+def find_tail(total: int, n: int, read_window: Callable[[int], tuple[bytes, Optional[OSError]]]) -> bytes:
+    """The last n sectors of a disc of `total` sectors. On an audio CD with a picture the image ends 150 sectors before the
+    disc does, so on a CD whose last sectors hold no ID the ones before that gap are read too, and returned if they hold one.
+    `read_window(end)` reads the n sectors before `end`: the bytes (zeros where the disc is damaged) and the read error."""
+    out, damage = read_window(total)
+    if parse_tail(out) is not None:
+        return out
+    if POST_GAP_SECTORS + n < total <= CD_MAX_SECTORS:
+        before, gap_damage = read_window(total - POST_GAP_SECTORS)
+        if parse_tail(before) is not None:
+            return before
+        if not any(out):  # this may well be the gap, so the damage is where the ID belongs
+            damage = damage or gap_damage
+    if damage is not None:
+        raise damage  # "no ID" would be a guess: the disc could not be read
+    return out
+
+
 def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
     """The last `sectors` sectors of the disc in a drive, read with SCSI commands instead of through the kernel's
     block device. After a burn that did not move the tray the kernel still knows the blank disc (a size of a few
@@ -242,27 +288,28 @@ def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
             cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
             return _sg_cmd(fd, cdb, count * SECTOR_SIZE)
 
-        out = b""
-        lba = last + 1 - n
-        damage: Optional[OSError] = None
-        while len(out) < n * SECTOR_SIZE:
-            count = min(16, last + 1 - lba)
-            try:
-                out += read(lba, count)
-            except OSError as exc:  # a scratch: the ID has copies in every one of the last sectors, so any good one is enough
-                damage = exc
-                if lba + count <= last:  # picture data before the ID
-                    out += bytes(count * SECTOR_SIZE)
-                else:
-                    for one in range(lba, lba + count):
-                        try:
-                            out += read(one, 1)
-                        except OSError:
-                            out += bytes(SECTOR_SIZE)
-            lba += count
-        if damage is not None and parse_tail(out) is None:
-            raise damage  # "no ID" would be a guess: the disc could not be read
-        return out
+        def window(end: int) -> tuple[bytes, Optional[OSError]]:
+            out = b""
+            lba = end - n
+            damage: Optional[OSError] = None
+            while len(out) < n * SECTOR_SIZE:
+                count = min(16, end - lba)
+                try:
+                    out += read(lba, count)
+                except OSError as exc:  # a scratch: the ID has copies in every one of the last sectors, so any good one is enough
+                    damage = exc
+                    if lba + count < end:  # picture data before the ID
+                        out += bytes(count * SECTOR_SIZE)
+                    else:
+                        for one in range(lba, lba + count):
+                            try:
+                                out += read(one, 1)
+                            except OSError:
+                                out += bytes(SECTOR_SIZE)
+                lba += count
+            return out, damage
+
+        return find_tail(last + 1, n, window)
     finally:
         os.close(fd)
 
@@ -288,8 +335,12 @@ def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
     if n <= 0:
         return b""
     with open(p, "rb") as f:
-        f.seek(size - n * SECTOR_SIZE)
-        return f.read(n * SECTOR_SIZE)
+
+        def window(end: int) -> tuple[bytes, Optional[OSError]]:
+            f.seek((end - n) * SECTOR_SIZE)
+            return f.read(n * SECTOR_SIZE), None
+
+        return find_tail(size // SECTOR_SIZE, n, window) if p.is_block_device() else window(size // SECTOR_SIZE)[0]
 
 
 class StuckRead(subprocess.TimeoutExpired):
@@ -334,10 +385,12 @@ def read_id_from(path: Union[str, Path]) -> Optional[DiscId]:
 
 
 def tail_state(path: Union[str, Path]) -> str:
-    """'clear' (the stamp block is all zero bytes), 'stamped' (it holds a valid ID record) or 'occupied'."""
+    """'clear' (the stamp block is all zero bytes), 'stamped' (it holds a valid ID record) or 'occupied'. A UDF anchor in
+    the last sector does not count: a stamp keeps it."""
     data = read_tail(path, DISC_ID_SECTORS)
     if len(data) < DISC_ID_SECTORS * SECTOR_SIZE:
         return "occupied"  # too small an image to carry one
+    data = data[: len(data) - len(_anchor(data, _device_size(Path(path)) // SECTOR_SIZE))]
     if not any(data):
         return "clear"
     return "stamped" if parse_tail(data) is not None else "occupied"
@@ -354,7 +407,8 @@ def stamp_iso(
 ) -> bool:
     """Write the disc ID block into the last sectors of the ISO file. Returns True when it was written.
 
-    Only a tail that is all zero, or that already holds an ID record (it is replaced), is written. Anything else
+    Only a tail that is all zero, or that already holds an ID record (it is replaced), is written. A UDF anchor in the last
+    sector (a Blu-ray movie disc) stays: the ID then fills the sectors before it. Anything else
     is picture or file data: it is left alone, a warning is logged and False is returned (the server turns that
     into a failed build for a freshly generated image: the generators keep the strip free, so it can only happen
     when a picture reaches the rim anyway). `reserved=True` writes whatever is there (nothing in the app uses it).
@@ -371,7 +425,7 @@ def stamp_iso(
             if state == "occupied":
                 say(f"Disc ID not written to {p.name}: its last {DISC_ID_SECTORS} sectors are not empty (picture data).")
                 return False
-        block = build_tail_block(iso_id, disc_serial, hint)
+        block = _with_anchor(build_tail_block(iso_id, disc_serial, hint), _anchor(read_tail(p, 1), size // SECTOR_SIZE))
         with open(p, "r+b") as f:
             f.seek(size - len(block))
             f.write(block)
@@ -402,7 +456,7 @@ def swap_serial(path: Union[str, Path], disc_serial: Optional[str], media_id: Op
     ISO is never copied.
 
     The block is rewritten only when it is byte for byte what build_tail_block makes for the ID it holds (any other
-    content is picture data or damaged: it is left alone), and the result is read back and checked; if it does not
+    content is picture data or damaged: it is left alone; a UDF anchor in the last sector is kept), and the result is read back and checked; if it does not
     match, the old block is put back at once. `written` says whether the file may have been changed, whatever else
     went wrong (a failed timestamp reset does not undo or hide a write)."""
     p = Path(path)
@@ -415,9 +469,10 @@ def swap_serial(path: Union[str, Path], disc_serial: Optional[str], media_id: Op
             return SerialSwap(None, False)
         current = read_tail(p, DISC_ID_SECTORS)
         found = parse_tail(current)
-        if found is None or current != build_tail_block(found.iso_id, found.disc_serial, found.hint, media_id=found.media_id):
+        anchor = _anchor(current, size // SECTOR_SIZE)
+        if found is None or current != _with_anchor(build_tail_block(found.iso_id, found.disc_serial, found.hint, media_id=found.media_id), anchor):
             return SerialSwap(None, False)
-        block = build_tail_block(found.iso_id, disc_serial, found.hint, media_id=media_id if disc_serial else None)
+        block = _with_anchor(build_tail_block(found.iso_id, disc_serial, found.hint, media_id=media_id if disc_serial else None), anchor)
         if block == current:
             return SerialSwap(found, False)
         assert len(block) == len(current)  # same length: nothing else in the file moves

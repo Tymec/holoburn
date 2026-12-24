@@ -169,6 +169,7 @@ try:
     import backup_restore
     import preset_files
     import media_kinds
+    import audio_cd
     import cd_build
     import cd_stitch
     import cd_rings
@@ -315,6 +316,7 @@ except ImportError:
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from app import backup_restore, preset_files
     from app import media_kinds
+    from app import audio_cd
     from app import cd_build
     from app import cd_stitch
     from app import cd_rings
@@ -745,7 +747,7 @@ def _prepare_burn_serial(job: "Job") -> None:
     serial field is swapped in place, in the same bytes (the 4.7 GB file is not copied or rewritten), right before
     the burn program reads the file, and swapped back when the burn has ended (_release_burn_serial). Never fails the
     burn: if the block is not exactly the one this tool wrote, the disc is burned as the ISO is, without a serial."""
-    path = Path(str(job.meta.get("iso_path") or ""))
+    path = Path(str(job.meta.get("stamp_path") or job.meta.get("iso_path") or ""))
     if not job.meta.get("stamp_serial") or not path.is_file():
         return
     serial = str(job.meta.get("rw_serial") or "") or new_disc_id()  # a rewritable disc keeps the serial it already has
@@ -794,7 +796,7 @@ def _clear_leftover_serials() -> None:
     if not OUTPUTS_DIR.is_dir():
         return
     for d in OUTPUTS_DIR.iterdir():
-        for iso in d.glob("*.iso") if d.is_dir() else []:
+        for iso in [*d.glob("*.iso"), *d.glob(f"{audio_cd.FOLDER}/{audio_cd.PICTURE_FILE}")] if d.is_dir() else []:
             try:
                 found = read_id_from(iso)
                 if found is not None and found.disc_serial is not None:
@@ -819,6 +821,7 @@ def _clean_up_after_a_stop() -> None:
     for folder in folders:
         try:
             finish_interrupted_swap(folder)
+            shutil.rmtree(folder / f"{audio_cd.FOLDER}.part", ignore_errors=True)  # an audio CD build that was cut off
         except OSError as exc:
             print(f"[startup] could not clean up {folder}: {exc}", flush=True)
     _log_interrupted_burns()
@@ -1700,6 +1703,11 @@ def _build_preset(preset: str, off_calibration: bool) -> str:
     return preset
 
 
+CDRDAO_MISSING = "This disc has music tracks and needs cdrdao, which is not installed. Update the HoloBurn image (or install the cdrdao package)."
+AUDIO_CD_NEEDS_BLANK = "An audio CD with a picture needs a blank CD-R, or a CD-RW that was blanked. Insert one to burn."
+CDRDAO_RELOAD = "Disk seems to be written"  # cdrdao then waits for Enter, and opens and closes the tray
+
+
 # What the tool says when it refuses a disc before it writes anything. The blank is still good then. growisofs says
 # "media is not recognized"; xorriso (-as cdrecord, libburn) says the rest: a disc that is not blank, an image that does not
 # fit, no medium, a drive it cannot open or reserve. Every one is a refusal that comes before the first sector is written.
@@ -1732,9 +1740,26 @@ REJECTED_MEDIA_MARKERS = (
     "no media mounted",  # growisofs
     "unable to open64",  # growisofs: the drive or the ISO is not there
     "cannot determine attributes of source file",  # xorriso: the ISO is not there
+    # cdrdao (its other messages before the write)
+    "cannot setup device",
+    "unit not ready, giving up",
+    "cannot get disk information",
+    "inquiry failed",
+    CDRDAO_RELOAD.lower(),  # HoloBurn stops it there
+    "is not empty and not appendable",
+    "cannot determine status of inserted medium",
+    "inserted medium is not appendable",
+    "exceeds capacity of",
+    "not supported by device",  # "Writing speed 99 not supported by device."
+    "is inconsistent",  # the TOC file
+    "is not suitable for this drive",
+    "cannot setup write parameters",
+    "does not accept any cue sheet",
 )
 # Lines that show the drive has begun to write: after one of them the blank is spent whatever the log says.
-_BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d", re.IGNORECASE | re.MULTILINE)
+# (cdrdao: "Writing track 01 (mode AUDIO/AUDIO )..." comes after the lead-in, then "Wrote 12 of 790 MB (Buffers ...".)
+_BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d|^\s*writing track \d+ \(mode|^\s*wrote \d+ of \d+ MB",
+                           re.IGNORECASE | re.MULTILINE)
 
 
 def _drive_rejected_media(job: "Job") -> bool:
@@ -1906,7 +1931,7 @@ def _serial_counted(serial: str) -> bool:
 
 INTERRUPTED_NOTE = "(interrupted: HoloBurn stopped during this burn)"
 # What the tools print between their checks of the disc and the first sector they write.
-_BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track', re.IGNORECASE)
+_BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track|^\s*starting write .*at speed', re.IGNORECASE)
 
 
 _BURN_RECORD_LOCK = threading.Lock()
@@ -2662,12 +2687,16 @@ async def _run_job_steps(job: Job) -> None:
             elif rw_rc is not None:
                 rc = rw_rc
             elif job.cmd:
+                cdrdao = job.kind == "burn" and job.meta.get("engine") == "cdrdao"
                 proc = await asyncio.create_subprocess_exec(
                     *drive_backend.guarded_job_command(_drive(), job.kind, job.cmd),  # mock mode refuses real burn tools
                     cwd=job.cwd,
                     env=_drive().env(),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
+                    # cdrdao asks for Enter before it reloads a disc that is not blank, and takes a closed input for a yes.
+                    # An open one that nobody writes to keeps the tray where it is.
+                    **({"stdin": asyncio.subprocess.PIPE} if cdrdao else {}),
                 )
                 job._proc = proc
                 job._spawned = True
@@ -2682,6 +2711,10 @@ async def _run_job_steps(job: Job) -> None:
                             job.emit(buf.decode("utf-8", errors="replace").rstrip("\r\n"))
                         break
                     buf += chunk
+                    if cdrdao and CDRDAO_RELOAD.encode() in buf:
+                        cdrdao = False  # once
+                        job.emit(f"[error] The disc is not blank. {AUDIO_CD_NEEDS_BLANK} Nothing was written.")
+                        _stop_process(proc)
                     while b"\n" in buf or b"\r" in buf:
                         idx_n = buf.find(b"\n")
                         idx_r = buf.find(b"\r")
@@ -2715,6 +2748,8 @@ async def _run_job_steps(job: Job) -> None:
                 await asyncio.to_thread(_finish_cd_mixtape_rebuild, job)  # a CD rebuilt with a Mixtape: ID, swap, JSON (no-op for other jobs)
                 await asyncio.to_thread(_refresh_cd_mixtape_band, job)  # the engine's real ring (no-op for other jobs)
                 await asyncio.to_thread(_render_cd_preview, job)  # a CD build's disc preview (no-op for other jobs)
+                loop = asyncio.get_running_loop()
+                await asyncio.to_thread(_finish_audio_cd, job, lambda msg: loop.call_soon_threadsafe(job.emit, msg))  # music tracks (no-op for other jobs)
             vertical_cfg = (job.meta or {}).get("vertical_parallax")
             if rc == 0 and job.status != "cancelled" and vertical_cfg:
                 try:
@@ -2742,7 +2777,7 @@ async def _run_job_steps(job: Job) -> None:
             if job.status != "cancelled":
                 job.status = "done" if rc == 0 else "failed"
             if job.status == "done" and (job.meta or {}).get("eject_with_helper"):
-                # growisofs has no eject flag. Only after a successful burn, with the drive lock still held.
+                # growisofs has no eject flag, and cdrdao gets none. Only after a successful burn, with the drive lock still held.
                 try:
                     res = await _run_tray("eject")
                     job.emit("[eject] tray opened" if res["ok"] else f"[eject] failed: {res['output']}")
@@ -6951,7 +6986,7 @@ async def generate_art2d(
     asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
     if space:
         fitted = parallax.fit_placed(space, width, move_x, move_y, rotate, [_viewed_aspect(img_p)], cover=repeat == "grid")
-        drawn_width, move_x, move_y = _fitted_or_400(fitted, space)
+        drawn_width, move_x, move_y = _fitted_or_400(fitted, space, mix_spec)
         drawn_gap, width = repeat_gap * drawn_width / width, drawn_width
         picture_fit = _picture_fit(asked, {"width": width, "move_x": move_x, "move_y": move_y}, space)
         if repeat != "grid":
@@ -7064,7 +7099,7 @@ async def generate_art2d(
         py_task = _bdr_art_task
     job = start_job(
         "generate-2d",
-        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else '2D DVD '}art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else '2D DVD '}art{_mixtape_title(mix_spec)} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
@@ -7088,7 +7123,7 @@ def _cd_build_plan(preset: str) -> dict[str, Any]:
         n = cd_build.cd_build_sectors(int(geo["sectors"]), cap if isinstance(cap, int) else None, preset)
     except cd_build.CdCapacityMismatch as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {"geo": geo, "sectors": n}
+    return {"geo": geo, "sectors": n, "capacity_sectors": cap if isinstance(cap, int) and cap > 0 else None}
 
 
 def _mixtape_missing(name: Any) -> str:
@@ -7181,7 +7216,48 @@ def _cd_job_meta(plan: dict[str, Any], preset: str, image: Path, data_dir: Path,
     return {"cd": {
         "preset": preset, "sectors": plan["sectors"], "geo": plan["geo"], "image": str(image), "data_dir": str(data_dir),
         "position": position, "label": label, "levels": levels,
+        **({"audio_cd": plan["audio_cd"]} if plan.get("audio_cd") else {}),
     }}
+
+
+def _stage_cd_songs(dest: Path, spec: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """What _finish_audio_cd needs. The songs are hard links (else copies) in `dest`, so changing the Mixtape while the
+    disc is built does not change it."""
+    dest.mkdir(parents=True, exist_ok=True)
+    songs = []
+    for i, f in enumerate(spec["files"], 1):
+        src, target = Path(f["source_path"]), dest / f"{i:02d}{Path(f['name']).suffix.lower()}"
+        if not src.is_file():
+            raise HTTPException(status_code=409, detail=_mixtape_missing(f["name"]))
+        try:
+            os.link(src, target)
+        except OSError:
+            shutil.copy2(src, target)
+        songs.append(str(target))
+    return {"dir": str(dest), "songs": songs, "names": [f["name"] for f in spec["files"]], "album": spec["album"], "artist": spec["artist"],
+            "capacity_sectors": plan["capacity_sectors"], "picture_from_mm": spec["bands"][0]["r1_mm"]}
+
+
+def _finish_audio_cd(job: "Job", emit: Any) -> None:
+    """After a CD build for CD players: convert the songs and cut the picture track (audio_cd.make_audio_cd). A failure
+    fails the job, as a failed Mixtape splice does."""
+    cd = (job.meta or {}).get("cd")
+    info = cd.get("audio_cd") if isinstance(cd, dict) else None
+    if not info:
+        return
+    try:
+        if job.status == "cancelled":
+            return
+        iso = Path(job.meta["iso"])
+        marker = audio_cd.make_audio_cd(
+            iso.parent, iso, [Path(s) for s in info["songs"]], cd["geo"], names=info["names"], album=info["album"], artist=info["artist"],
+            capacity_sectors=info["capacity_sectors"], cancel=lambda: job.status == "cancelled", emit=emit,
+        )
+        if marker["picture_from_mm"] > info["picture_from_mm"]:
+            emit("[warning] The songs are longer than their files said, so the inner edge of the picture may be cut off.")
+        emit(f"[audio-cd] Ready: {len(marker['tracks'])} songs, {marker['minutes']:.1f} min, the picture starts at {marker['picture_from_mm']:.1f} mm.")
+    finally:
+        shutil.rmtree(info["dir"], ignore_errors=True)
 
 
 def _refresh_cd_mixtape_band(job: "Job") -> None:
@@ -7257,6 +7333,9 @@ def _cd_prepare(
     """Everything a CD job needs besides the picture: the plan, the data folder, the ring side and the meta fields."""
     plan = _cd_build_plan(preset)
     data_dir = up_dir / "cd-data"
+    if mix_spec and mix_spec.get("cd_player"):  # music tracks come after the build; the image itself holds no files
+        plan["audio_cd"] = _stage_cd_songs(up_dir / "cd-songs", mix_spec, plan)
+        mix_spec = None
     label = sanitize_volume_label(mix_spec["volume_label"] if mix_spec else slug, default="HOLOBURN")
     files = _stage_cd_data_dir(data_dir, mix_spec, label)
     position = str(mix_spec["zone"]) if mix_spec else "inner"
@@ -7736,7 +7815,7 @@ async def generate_zoetrope(
     space, picture_fit, frame_aspect = _mixtape_space(mix_spec), None, _frame_aspect(extracted)
     band = whole = parallax.zoetrope_band(len(extracted), frame_aspect)
     if space:
-        band = _fitted_or_400(parallax.zoetrope_band(len(extracted), frame_aspect, space), space)
+        band = _fitted_or_400(parallax.zoetrope_band(len(extracted), frame_aspect, space), space, mix_spec)
         if whole and band != whole:
             picture_fit = _picture_fit({"ring_mm": _mm(whole)}, {"ring_mm": _mm(band)}, space)
     disc_img = await asyncio.to_thread(
@@ -7850,7 +7929,7 @@ async def generate_zoetrope(
         py_task = _bdr_zoe_task
     job = start_job(
         "generate-zoetrope",
-        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else ''}Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
+        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else ''}Zoetrope{_mixtape_title(mix_spec)} ISO ({len(extracted)} frames): {slug}",
         cmd,
         out_dir,
         uses_drive=False,
@@ -8221,6 +8300,7 @@ async def list_outputs() -> dict[str, Any]:
                 "rebuildable": rebuildable,
                 "rebuild_reason": rebuild_reason,
                 "mixtape": mixtape_info,
+                "audio_cd": audio_cd.marker_of(meta),  # music tracks before the picture: burned by cdrdao
                 "disc_id": meta.get("disc_id"),
                 "lr_test": lr_test,
                 "parallax_axis": meta.get("parallax_axis") or "horizontal",
@@ -8279,6 +8359,7 @@ async def get_output_file(item_id: str, filename: str, w: Optional[int] = None) 
         raise HTTPException(status_code=404, detail="File not found")
     if target.suffix.lower() == ".iso":
         _refuse_if_iso_burning(target)  # during a burn the file holds that disc's serial: no copy of it leaves
+        _refuse_audio_cd(target, "The disc image alone has no music, so it can't be downloaded. Burn this disc with HoloBurn.")
     if w and target.suffix.lower() == ".png":
         return FileResponse(str(await asyncio.to_thread(_output_thumb, target)), filename=target.name)
     return FileResponse(str(target), filename=target.name)
@@ -8393,13 +8474,25 @@ async def iso_cleanup_run(include_unburned: bool = Query(False), ids: str = Quer
     return await asyncio.to_thread(run)
 
 
-def _check_cd_image_fits(iso_sectors: int, atip: int, holder: str) -> None:
+def _is_audio_cd(iso_path: Path) -> bool:
+    return audio_cd.marker_of(_read_json_dict(iso_path.parent / "meta.json")) is not None
+
+
+def _refuse_audio_cd(iso_path: Path, detail: str) -> None:
+    """409 for an audio CD with a picture: its ISO is only the picture, the start of it is music on the disc."""
+    if _is_audio_cd(iso_path):
+        raise HTTPException(status_code=409, detail=detail)
+
+
+def _check_cd_image_fits(iso_sectors: int, atip: int, holder: str, post_gap: int = 0) -> None:
     """409 when a CD image will not fit the blank: more than its ATIP capacity, or more than it leaves room to close the
-    disc with (cd_build.cd_usable_sectors; 359,600 on an 80 minute blank). A burn that fails at the close wastes the blank."""
-    if iso_sectors > atip:
+    disc with (cd_build.cd_usable_sectors; 359,600 on an 80 minute blank). A burn that fails at the close wastes the blank.
+    `post_gap`: the empty sectors an audio CD with a picture has after the image (they lie in the room to close)."""
+    if iso_sectors + post_gap > atip:
+        gap = f" and {post_gap} empty ones after it" if post_gap else ""
         raise HTTPException(
             status_code=409,
-            detail=f"This image has {iso_sectors:,} sectors; {holder} holds {atip:,}. Rebuild it for this batch.",
+            detail=f"This image has {iso_sectors:,} sectors{gap}; {holder} holds {atip:,}. Rebuild it for this batch.",
         )
     usable = cd_build.cd_usable_sectors(atip)
     if iso_sectors > usable:
@@ -8464,6 +8557,11 @@ async def burn_iso(
     is_cd_iso = iso_format == "cd"
     is_calibration = item_id in CALIBRATION_RANDOM_ISOS
     iso_sectors = -(-iso_path.stat().st_size // 2048)
+    # An audio CD with a picture is written by cdrdao from its own files (audio_cd.py), whatever engine was asked for.
+    audio = None if is_calibration or is_test_image else audio_cd.marker_of(out_meta)
+    post_gap = audio_cd.POST_GAP_SECTORS if audio else 0
+    if audio and not drive_backend.mock_mode() and shutil.which("cdrdao") is None:
+        raise HTTPException(status_code=409, detail=CDRDAO_MISSING)
     capacity_checked = False
     cd_speeds: list[int] = []
     # Test burn (laser off, `dummy`): for the mock drive only; the app offers it in Drive Setup there. It never counts against a batch, never
@@ -8525,7 +8623,7 @@ async def burn_iso(
                 # The guardrail's own verdict: a write-once disc that holds data (any image kind). Not only a disc with a disc ID:
                 # a burned calibration disc (random.iso, random-cd.iso) has none, and a second burn would ruin it.
                 raise HTTPException(status_code=409, detail=f"The disc in the drive is not blank ({gr.get('title') or 'already written'}). Insert a blank disc to burn.")
-            if not force_override and gr.get("format") and gr["format"] != iso_format:
+            if (audio or not force_override) and gr.get("format") and gr["format"] != iso_format:
                 target = {"bdr": "25 GB BD-R HTL", "cd": "CD-R"}.get(iso_format, "4.7 GB DVD-R")
                 raise HTTPException(
                     status_code=409,
@@ -8533,7 +8631,7 @@ async def burn_iso(
                         f"Disc format mismatch: ISO targets {target}, "
                         f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
                     ),
-                    headers={"X-HoloBurn-Burn": "override"},  # the one refusal the page may offer to override
+                    headers=None if audio else {"X-HoloBurn-Burn": "override"},  # the one refusal the page may offer to override
                 )
             probed_cd = bool(gr.get("is_cd"))
             cap = snap.get("capacity_sectors") if probed_cd else None
@@ -8541,7 +8639,7 @@ async def burn_iso(
                 # A size check, not a disc-type block: a disc-at-once burn of a larger image fails at the close and
                 # wastes the blank. The ATIP capacity is the whole room (the drive's packet count is smaller), less the
                 # room the disc needs to close.
-                _check_cd_image_fits(iso_sectors, cap, "the CD-R in the drive")
+                _check_cd_image_fits(iso_sectors, cap, "the CD-R in the drive", post_gap)
                 capacity_checked = True
             if probed_cd:
                 cd_speeds = [int(s) for s in (snap.get("write_speeds") or []) if isinstance(s, int) and s > 0]
@@ -8557,6 +8655,12 @@ async def burn_iso(
                     headers={"Retry-After": "10"},
                 )
             # A test burn writes nothing: it goes on without the check, as before.
+    if audio and not (probed_cd and probed_blank):
+        # Also for a test burn and for a used CD-RW: cdrdao opens and closes the tray by itself when the disc is not blank.
+        raise HTTPException(
+            status_code=409,
+            detail=AUDIO_CD_NEEDS_BLANK if probed_cd else "Could not see a blank CD in the drive. " + AUDIO_CD_NEEDS_BLANK,
+        )
     _require_drive()  # the check above may have found that the drive stopped answering
 
     # A rewritable batch has fixed disc slots: this burn goes to one of them (asked for, found by the serial on the disc, or the
@@ -8586,7 +8690,7 @@ async def burn_iso(
         fb = _load_batch()
         fcap = fb.get("capacity_sectors")
         if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
-            _check_cd_image_fits(iso_sectors, fcap, "the CD-R")
+            _check_cd_image_fits(iso_sectors, fcap, "the CD-R", post_gap)
             capacity_checked = True
     if is_cd_iso or probed_cd:
         # xorriso counts CD speed in 1x = 176.4 kB/s steps. Below the drive's lowest CD speed, use that lowest one.
@@ -8600,14 +8704,18 @@ async def burn_iso(
         guardrail_notes.append(
             f"[note] The CD-R's capacity was not read, so it is not known whether this {iso_sectors:,}-sector image fits. Press Refresh on the drive card to check."
         )
-    if engine == "auto":
+    if audio:
+        engine = "cdrdao"
+    elif engine == "auto":
         rewritable = bool(slot_batch.get("rewritable")) if probed_rw is None else probed_rw
         engine = pick_burn_engine(iso_format, rewritable)
-    effective_engine = "xorriso" if dummy else engine
+    effective_engine = engine if audio else "xorriso" if dummy else engine
     if (probed_cd or is_cd_iso) and effective_engine == "growisofs":
         effective_engine = "xorriso"  # growisofs cannot write CD; xorriso's cdrecord mode can
         guardrail_notes.append("[note] A CD image or a CD in the drive: using xorriso, because growisofs cannot write CD.")
-    if effective_engine == "growisofs":
+    if audio:
+        cmd = []  # made below, when the files were checked
+    elif effective_engine == "growisofs":
         if is_bdr_iso:
             # Zero spare areas (defect management off) preserves exact LBA 0 -> PSN 0x00100000 alignment
             cmd = [
@@ -8647,7 +8755,7 @@ async def burn_iso(
             cmd.append("-eject")
         cmd.append(str(iso_path))
 
-    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ('CD ' if is_cd_iso else '')}({effective_engine}) {iso_path.name} @ {spd}x"
+    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else 'audio CD ' if audio else ('CD ' if is_cd_iso else '')}({effective_engine}) {iso_path.name} @ {spd}x"
     burn_meta: dict[str, Any] = {
         "iso": iso_path.name,
         "iso_path": str(iso_path),  # full path: writers of this ISO refuse while the burn is queued/running
@@ -8657,11 +8765,13 @@ async def burn_iso(
         "calibration": bool(is_calibration),  # the batch log files it as a calibration disc, not a good one
         # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
         "eject_with_helper": bool(
-            eject_after and effective_engine == "growisofs" and not is_calibration
+            eject_after and effective_engine in ("growisofs", "cdrdao") and not is_calibration
         ),
     }
     if is_cd_iso:
         burn_meta["iso_sectors"] = iso_sectors
+    if audio:
+        burn_meta["audio_cd"] = {"tracks": len(audio.get("tracks") or []), "minutes": audio.get("minutes")}
     if blank_mid:
         burn_meta["media_id"] = blank_mid  # stamped into a DVD's disc ID with its serial; logged in the batch history
     if out_meta.get("library_item_id"):
@@ -8706,6 +8816,14 @@ async def burn_iso(
     _refuse_if_iso_written(iso_path)
     if not iso_path.is_file():  # deleted or cleaned up while the drive was checked
         raise HTTPException(status_code=404, detail=f"{iso_path.name} was deleted in the meantime. Nothing was burned.")
+    if audio:
+        try:
+            toc, picture = audio_cd.burn_files(iso_path.parent, audio, iso_path)
+        except audio_cd.AlbumError as exc:
+            raise HTTPException(status_code=409, detail=f"{exc} Nothing was burned.")
+        cmd = audio_cd.cdrdao_command(DISC_DEVICE, toc, spd, simulate=dummy)
+        burn_meta["stamp_path"] = str(picture)  # the file that is burned, so the one that gets this disc's serial
+        guardrail_notes.append("[note] Audio CD with a picture: written by cdrdao, the music first and the picture as the last track.")
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
     for note in guardrail_notes:
         job.emit(note)
@@ -11965,6 +12083,71 @@ def _dvd_problem(preset: str, iso_sectors: Optional[int] = None) -> Optional[str
     return DVD_PRESET_PROBLEM if sectors > dvd_video.MAX_SECTORS else None
 
 
+CD_PLAYER_APPLY_REFUSED = (
+    "Music for CD players can only be added while a disc is built. Build the disc again with this Mixtape turned on, "
+    "or turn CD player off to add the files as data."
+)
+
+
+def _cd_player_problem(preset: str, files: list[dict[str, Any]]) -> Optional[str]:
+    """Why "This disc plays in a CD player" can't be used here (None when it can)."""
+    if media_kinds.preset_media(preset, PRESETS_DIR) != "cd":
+        return audio_cd.PRESET_PROBLEM
+    if not audio_cd.tools_available():
+        return audio_cd.TOOLS_PROBLEM
+    return audio_cd.TREE_REFUSED if _has_tree(files) else None
+
+
+def _cd_player_album(preset: str, files: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the build plan, audio_cd.check_songs) of the staged files, in their order. HTTPException without a usable CD preset."""
+    plan = _cd_build_plan(preset)
+    paths = [(str(f.get("name") or ""), Path(f["source_path"]) if f.get("source_path") else _resolve_staged_file_path(f)) for f in files]
+    return plan, audio_cd.check_songs(
+        [(n, p) for n, p in paths if p], plan["geo"], image_sectors=plan["sectors"], capacity_sectors=plan["capacity_sectors"],
+    )
+
+
+def _cd_player_bands(plan: dict[str, Any], album: dict[str, Any]) -> list[dict[str, Any]]:
+    """The songs as an inner data ring. 0.1 mm of slack: a song's header is not exact."""
+    if album["picture_from_mm"] is None:
+        return []
+    return [{"zone": "inner", "r0_mm": round(plan["geo"]["r0"], 2), "r1_mm": round(album["picture_from_mm"] + 0.1, 2)}]
+
+
+def _cd_player_layout(preset: str, files: list[dict[str, Any]], plan: dict[str, Any], album: dict[str, Any]) -> dict[str, Any]:
+    """compute_mixtape_layout with the songs as music tracks instead of files."""
+    layout = compute_mixtape_layout(files, preset=preset, zone="inner", include_guide=False, presets_dir=PRESETS_DIR, iso_total_sectors=plan["sectors"])
+    n, r0, r1 = plan["sectors"], round(plan["geo"]["r0"], 2), round(plan["geo"]["r1"], 2)
+    bands = _cd_player_bands(plan, album)
+    edge = bands[0]["r1_mm"] if bands else r0
+    start = round(n * (1 - album["area_left"])) if bands else 0
+    for b in bands:
+        b.update(lba_start=0, lba_end=start - 1, bytes=layout["data_bytes"])
+    pct = round(100 * start / n, 2)
+    layout.update(
+        bands=bands, data_band_mm=[r0, edge], holo_band_mm=[edge, r1], data_width_mm=round(edge - r0, 2), holo_width_mm=round(r1 - edge, 2),
+        data_lba_range=[0, max(0, start - 1)], holo_lba_range=[start, n - 1], data_sectors=start, metadata_sectors=0,
+        free_hologram_sectors=n - start, free_hologram_bytes=(n - start) * SECTOR_SIZE, data_pct=pct, holo_pct=round(100 - pct, 2),
+        fits=not album["error"], overflow_bytes=0, limit_error=album["error"], low_holo_warning=r1 - edge < 10.0,
+    )
+    return layout
+
+
+def _cd_player_spec(out_dir: Path, out_iso: Path, preset: str, name: str, files: list[dict[str, Any]]) -> dict[str, Any]:
+    """The Mixtape spec of a CD with music tracks, or HTTPException with why it can't be built. Its guide, ring and size
+    limits do not count: the songs always lie at the hub."""
+    if problem := _cd_player_problem(preset, files):
+        raise HTTPException(status_code=400, detail=problem)
+    plan, album = _cd_player_album(preset, files)
+    if album["error"]:
+        raise HTTPException(status_code=400, detail=album["error"])
+    return {
+        "cd_player": True, "out_dir": str(out_dir), "out_iso": str(out_iso), "preset": preset, "zone": "inner", "files": files,
+        "volume_label": sanitize_volume_label(name, default="HOLOBURN"), "album": album["album"] or name, "artist": album["artist"],
+        "bands": _cd_player_bands(plan, album), "rim_mm": plan["geo"]["r1"],
+    }
+
+
 def _has_tree(files: list[dict[str, Any]]) -> bool:
     return any(f.get("path") for f in files)
 
@@ -12012,6 +12195,7 @@ def _default_mixtape_staging() -> dict[str, Any]:
         "include_guide": True,
         "include_playlist": True,  # Audio/playlist.m3u, made at build time when the Audio folder has 2+ MP3s
         "dvd_player": False,  # also write DVD-Video (dvd_video.py), so the disc plays in a DVD player
+        "cd_player": False,  # the songs become music tracks of a CD (audio_cd.py), so the disc plays in a CD player
         "tv": "pal",  # pal | ntsc
         "aspect": "16:9",  # 16:9 | 4:3
         "keep_originals": True,  # with dvd_player: keep the audio and video files for computers too
@@ -12022,6 +12206,7 @@ def _default_mixtape_staging() -> dict[str, Any]:
 
 def _normalize_dvd_settings(doc: dict[str, Any]) -> None:
     doc["dvd_player"] = bool(doc.get("dvd_player", False))
+    doc["cd_player"] = bool(doc.get("cd_player", False))
     doc["tv"] = doc.get("tv") if doc.get("tv") in dvd_video.TV else "pal"
     doc["aspect"] = doc.get("aspect") if doc.get("aspect") in dvd_video.ASPECTS else "16:9"
     doc["keep_originals"] = bool(doc.get("keep_originals", True))
@@ -12123,7 +12308,14 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
 def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     doc = _load_mixtape_staging()
     dvd_problem = _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)
-    layout = _mixtape_layout(
+    cd_problem = _cd_player_problem(preset, doc["files"])
+    album = None
+    if doc["cd_player"] and not cd_problem:
+        try:
+            plan, album = _cd_player_album(preset, doc["files"])
+        except HTTPException as exc:  # the batch's blank is too small for this preset
+            cd_problem = str(exc.detail)
+    layout = _cd_player_layout(preset, doc["files"], plan, album) if album else _mixtape_layout(
         doc["files"],
         dvd_player=doc["dvd_player"] and not dvd_problem,
         keep_originals=doc["keep_originals"],
@@ -12147,6 +12339,10 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
         "aspect": doc["aspect"],
         "keep_originals": doc["keep_originals"],
         "dvd_problem": dvd_problem,  # why dvd_player can't be used with this preset or server (null when it can)
+        "cd_player": doc["cd_player"],
+        "cd_problem": cd_problem,  # the same for cd_player
+        "cd_note": audio_cd.NOTE,
+        "audio_cd": album,  # audio_cd.check_songs, while cd_player is on and can be used (else null)
         "folders": list(MIXTAPE_FOLDERS),
         "files": doc["files"],
         "layout": layout,
@@ -12160,7 +12356,17 @@ def _mixtape_space(mix_spec: Optional[dict[str, Any]]) -> Optional[parallax.Spac
     return parallax.free_space(mix_spec["bands"], mix_spec["rim_mm"], estimated=bool(mix_spec.get("dvd_player")))
 
 
-def _fitted_or_400(fitted: Any, space: parallax.Space) -> Any:
+def _mixtape_title(mix_spec: Optional[dict[str, Any]]) -> str:
+    return "" if not mix_spec else " + Music" if mix_spec.get("cd_player") else " + Mixtape"
+
+
+def _fitted_or_400(fitted: Any, space: parallax.Space, mix_spec: Optional[dict[str, Any]] = None) -> Any:
+    if fitted is None and mix_spec and mix_spec.get("cd_player"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"The songs leave too little room for this picture: only {max(space.lo, parallax.RING_INNER_MM):.1f}-{space.hi:.1f} mm "
+            "from the disc centre is free. Remove songs.",
+        )
     if fitted is None:
         raise HTTPException(
             status_code=400,
@@ -12341,6 +12547,8 @@ def _apply_mixtape_check(
     """What the Mixtape tab shows for a picked ISO: `reason` blocks the splice, `note` is only worth knowing, `room`
     is the most MB each ring can hold beside this disc's picture (None when nothing says where it is)."""
     out_dir = iso_path.parent
+    if _is_audio_cd(iso_path):
+        return {"reason": "This disc has music tracks, so it can't get a Mixtape. Use a disc image without music.", "note": None}
     room = _output_ring_room(iso_path, dvd_options)
     try:
         spec = _apply_mixtape_spec(
@@ -12430,6 +12638,11 @@ def _prepare_mixtape_splice_spec(
                 **({"path": item["path"]} if item.get("path") else {}),
             }
         )
+
+    if doc["cd_player"]:
+        if force_enabled:  # into a finished ISO
+            raise HTTPException(status_code=409, detail=CD_PLAYER_APPLY_REFUSED)
+        return _cd_player_spec(out_dir, out_iso, preset, hologram_name, snapshot_files)
 
     if not snapshot_files and not include_guide:
         if force_enabled:
@@ -12716,12 +12929,17 @@ async def api_mixtape_update_config(
     tv: Optional[str] = Form(default=None),
     aspect: Optional[str] = Form(default=None),
     keep_originals: Optional[bool] = Form(default=None),
+    cd_player: Optional[bool] = Form(default=None),
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
     _check_dvd_options(tv, aspect)
     if dvd_player and (problem := _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)):
         raise HTTPException(status_code=400, detail=problem)
-    for key, value in (("dvd_player", dvd_player), ("tv", tv), ("aspect", aspect), ("keep_originals", keep_originals)):
+    if cd_player and (problem := _cd_player_problem(preset, doc["files"])):
+        raise HTTPException(status_code=400, detail=problem)
+    if cd_player or dvd_player:  # one disc is for one kind of player, so the other option goes off
+        doc["cd_player"] = doc["dvd_player"] = False
+    for key, value in (("dvd_player", dvd_player), ("cd_player", cd_player), ("tv", tv), ("aspect", aspect), ("keep_originals", keep_originals)):
         if value is not None:
             doc[key] = value
     for key, value in (("outer_max_mb", outer_max_mb), ("inner_max_mb", inner_max_mb)):
@@ -12849,6 +13067,8 @@ def _mixtape_free_bytes(preset: str, new_media: Any = None, largest: float = 1.0
     `new_media` is (is a video, seconds) of the file being converted: with "Also play in a DVD player" its DVD video
     takes room too."""
     doc = _load_mixtape_staging()
+    if doc["cd_player"] and not _cd_player_problem(preset, doc["files"]):
+        return 10**12  # music tracks: the minutes count, not the size of the files
     dvd_player = doc["dvd_player"] and not _dvd_problem(preset) and not _has_tree(doc["files"])
     keep = doc["keep_originals"]
     lay = _mixtape_layout(
@@ -13361,6 +13581,7 @@ async def api_apply_mixtape_to_output(
     if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
     src_iso = _resolve_iso(item_id)
+    _refuse_audio_cd(src_iso, "This disc has music tracks, so it can't get a Mixtape. Use a disc image without music.")
     _refuse_if_iso_written(src_iso)  # a generate or another splice is still writing it (or its .part copy)
     if in_place:
         _refuse_if_iso_burning(src_iso)  # the splice replaces this ISO

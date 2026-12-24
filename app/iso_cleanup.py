@@ -95,6 +95,8 @@ def rebuild_check(
         return False, "Mixtape files are written into this image and the project does not keep them, so it cannot be rebuilt."
 
     meta = _read_json(out_dir / "meta.json") or {}
+    if meta.get("audio_cd"):
+        return False, "This disc has music tracks and the project does not keep the songs, so it cannot be rebuilt."
     lib_ids: list[str] = []
     for v in [proj.get("library_item_id"), meta.get("library_item_id"), *(meta.get("library_item_ids") or [])]:
         s = str(v or "").strip()

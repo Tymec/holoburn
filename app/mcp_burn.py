@@ -23,12 +23,13 @@ try:
     from assistants import BURN_NOTE_MAX, EJECT_ISO_ID, Actor, BurnRequestError, BurnRequestStore, current_actor
     from mcp_server import Tool, ToolError, _job_summary, call_endpoint
     from bluray import pick_burn_engine
+    import audio_cd
     import mcp_session
 except ImportError:  # pragma: no cover - package-style import
     from app.assistants import BURN_NOTE_MAX, EJECT_ISO_ID, Actor, BurnRequestError, BurnRequestStore, current_actor
     from app.mcp_server import Tool, ToolError, _job_summary, call_endpoint
     from app.bluray import pick_burn_engine
-    from app import mcp_session
+    from app import audio_cd, mcp_session
 
 BURN_ENGINES = ("auto", "growisofs", "xorriso")
 DRIVE_FIELDS = ("device_present", "busy", "message", "media_type", "is_blank", "no_disc", "guardrail",
@@ -153,10 +154,14 @@ async def burn_preflight(srv: ModuleType, iso_id: str, disc: Optional[str] = Non
             problems.append(f"the disc in the drive is not blank ({gr.get('title') or 'already written'})")
         if gr.get("format") and gr["format"] != fmt:
             problems.append(f"disc format mismatch: ISO is {fmt}, drive holds {gr.get('media_type') or gr['format']}")
+        audio = audio_cd.marker_of(meta)
+        if audio and gr.get("is_cd") and drive.get("is_blank") is False and gr.get("is_rewritable"):
+            problems.append("an audio CD with a picture needs a blank disc: this CD-RW is not blank")
         cap = drive.get("capacity_sectors")
         if fmt == "cd" and gr.get("is_cd") and isinstance(cap, int) and cap > 0:
             try:
-                srv._check_cd_image_fits(-(-iso_path.stat().st_size // 2048), cap, "the CD-R in the drive")
+                srv._check_cd_image_fits(-(-iso_path.stat().st_size // 2048), cap, "the CD-R in the drive",
+                                          audio_cd.POST_GAP_SECTORS if audio else 0)
             except HTTPException as exc:
                 problems.append(str(exc.detail))
     slot, slot_problem = _disc_slot_check(srv, disc, fmt, drive)
@@ -282,7 +287,7 @@ def burn_form_message(srv: ModuleType, req: dict[str, Any], pre: dict[str, Any])
         f'Output: {_q(req.get("output_name"))} · Asset: {_q(req.get("library_item_name") or "-")}',
         f'ISO: {_q(req.get("media_type") or "?", 20).upper()} {_size_text(req.get("size_bytes"))} · Drive: {disc}, {blank}',
         *([f'Disc: {_q(req["disc_note"], 120)}'] if req.get("disc_note") else []),
-        f'Speed {req.get("speed")}x · {"automatic engine" if req.get("engine") == "auto" else _q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
+        f'Speed {req.get("speed")}x · {"cdrdao" if audio_cd.marker_of(pre.get("meta")) else "automatic engine" if req.get("engine") == "auto" else _q(req.get("engine"), 20)} · eject after: {"yes" if req.get("eject_after") else "no"}',
     ]
     try:
         b = srv._load_batch()
@@ -493,7 +498,7 @@ def build_burn_tools(srv: ModuleType, ctx: Any) -> dict[str, Tool]:
             return {
                 "dry_run": True,
                 "would_burn": {"iso_id": iso_id, "iso": iso_path.name, "size_bytes": iso_path.stat().st_size,
-                               "media_type": pre["media_type"], "speed": speed, "engine": "xorriso" if simulate else engine,
+                               "media_type": pre["media_type"], "speed": speed, "engine": "cdrdao" if audio_cd.marker_of(pre["meta"]) else "xorriso" if simulate else engine,
                                "simulate": simulate, "eject_after": eject_after,
                                **({"disc": pre["disc_slot"]} if pre["disc_slot"] else {})},
                 "approval_required": not simulate and not auto,
