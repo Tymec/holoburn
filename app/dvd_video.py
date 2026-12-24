@@ -593,11 +593,13 @@ def build_dvd_plan(
     inner_max_mb: float = 0.0,
     middle_mm: Optional[float] = None,
     radii: Optional[tuple[float, float]] = None,
+    hidden: bool = False,
+    share: Optional[float] = None,
 ) -> dict[str, Any]:
     """mixtape.build_iso_filesystem_plan for a disc with VIDEO_TS. The set is one block on a 16-sector boundary: at
     the rim (zone outer or both) or at the hub (inner). `inputs` are other files (the originals, a guide), which may
-    be empty and follow the ordinary ring rules. A middle ring is refused, so `middle_mm` and `radii` (which every plan
-    builder gets) are not used."""
+    be empty and follow the ordinary ring rules. A middle ring and `hidden` files are refused, so `middle_mm`, `radii` (which
+    every plan builder gets) and `share` are not used."""
     if cluster_align != 1 or total_sectors >= 6_000_000:
         raise DvdVideoError("A DVD player disc is for DVD sizes only.")
     if total_sectors < 4 * TAIL_RESERVE:
@@ -608,6 +610,8 @@ def build_dvd_plan(
     zone = mixtape.normalize_zone(zone)
     if zone == "middle":
         raise DvdVideoError(mixtape.DVD_PLAYER_MIDDLE_RING)
+    if hidden:
+        raise DvdVideoError(mixtape.DVD_PLAYER_HIDDEN)
     placed, size = video_ts_offsets(video_ts)
     ring = "inner" if zone == "inner" else "outer"
 
