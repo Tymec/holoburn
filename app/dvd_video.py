@@ -401,9 +401,9 @@ def video_ts_offsets(files: list[Path]) -> tuple[list[tuple[Path, int]], int]:
 # ───────────────────────── UDF 1.02 (ECMA-167, OSTA UDF 1.02) ─────────────────────────
 
 
-def _tag(ident: int, location: int, body: bytes) -> bytes:
+def _tag(ident: int, location: int, body: bytes, version: int = 2) -> bytes:
     """A descriptor: the 16-byte tag (checksum, CRC, its own block number) in front of `body`."""
-    head = bytearray(struct.pack("<HHBBHHHI", ident, 2, 0, 0, 1, binascii.crc_hqx(body, 0), len(body), location))
+    head = bytearray(struct.pack("<HHBBHHHI", ident, version, 0, 0, 1, binascii.crc_hqx(body, 0), len(body), location))
     head[4] = sum(head) & 0xFF
     return bytes(head) + body
 
