@@ -18052,9 +18052,9 @@ function toggleOpticalTurntable() {
           sum.textContent = n > 0
             ? `Off (${n} ${cd ? "song" : "file"}${n === 1 ? "" : "s"} staged · toggle on to embed)`
             : cd ? "Off · Add songs in Mixtape" : "Off · Add playable Audio, Video, Images or 3D files";
-        } else if (cd && mixtapeState.audio_cd) {
+        } else if (cd && lay && mixtapeState.audio_cd) {
           const a = mixtapeState.audio_cd;
-          sum.textContent = `Active · Audio CD, ${cdAlbumText(a.track_count, a.minutes)} · picture from ${Number(a.picture_from_mm).toFixed(1)} mm`;
+          sum.textContent = `Active · Audio CD, ${cdAlbumText(a.track_count, a.minutes)} · picture from ${Number(lay.holo_band_mm[0]).toFixed(1)} mm`;
         } else if (lay) {
           const where = mixtapeBands(lay).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
           const dvd = lay.dvd_video ? ` · DVD video ${aboutMb(lay.dvd_video.estimated_bytes)}` : "";
@@ -18125,7 +18125,7 @@ function toggleOpticalTurntable() {
     $("#mixtape-cd-options")?.classList.toggle("hidden", !album);
     if ($("#mixtape-cd-note")) $("#mixtape-cd-note").textContent = mixtapeState.cd_note;
     if (album) {
-      const from = album.picture_from_mm != null ? ` · picture starts at ${Number(album.picture_from_mm).toFixed(1)} mm` : "";
+      const from = album.picture_from_mm != null ? ` · picture starts at ${Number(mixtapeState.layout.holo_band_mm[0]).toFixed(1)} mm` : "";
       $("#mixtape-cd-summary").textContent = `${cdAlbumText(album.track_count, album.minutes)}${from}`;
       $("#mixtape-cd-tracks").innerHTML = album.tracks.map((t) => {
         const secs = Math.round(t.minutes * 60);
@@ -18142,10 +18142,13 @@ function toggleOpticalTurntable() {
     }
     $("#mixtape-cd-unused")?.classList.toggle("hidden", !on);
     $("#mixtape-cd-ring")?.classList.toggle("hidden", !on);
-    for (const sel of ["#mixtape-zone-cards", ".mixtape-limits", "#mixtape-ring-room", ".mixtape-tree-box"]) {
+    for (const sel of ["#mixtape-zone-cards", ".mixtape-limits", "#mixtape-ring-room", ".mixtape-tree-box", "#tree-add", "#mixtape-kpi-size-box"]) {
       $(sel)?.classList.toggle("hidden", on);
     }
     $("#mixtape-kpi-playtime-box")?.classList.toggle("hidden", on);
+    for (const [sel, song, file] of [["#mixtape-kpi-data-title", "Music Ring", "Data Ring"], ["#mixtape-kpi-files-title", "Songs", "Disc Files"]]) {
+      if ($(sel)) $(sel).textContent = on ? song : file;
+    }
     if (on) $("#mixtape-player-note")?.classList.add("hidden");
     const uses = $("#mixtape-enabled-toggle-uses");
     if (uses) uses.textContent = on ? "Every 2D Art and Zoetrope CD build includes them." : "Every Hologram, Tilt, 2D Art and Zoetrope build includes them.";

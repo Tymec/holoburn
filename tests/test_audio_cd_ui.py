@@ -13,7 +13,8 @@ JS = (ROOT / "app/static/app.js").read_text(encoding="utf-8")
 ALBUM = {"track_count": 2, "minutes": 5.5, "picture_from_mm": 27.04, "warnings": [], "error": None, "tracks": [
     {"number": 1, "title": "<b>One</b>", "artist": "A & B", "minutes": 3.4166}, {"number": 2, "title": "Two", "artist": "", "minutes": 2.0833},
 ]}
-STATE = {"cd_player": True, "cd_problem": None, "cd_note": "Old players note.", "audio_cd": ALBUM, "enabled": True, "files": [{}, {}]}
+STATE = {"cd_player": True, "cd_problem": None, "cd_note": "Old players note.", "audio_cd": ALBUM, "enabled": True, "files": [{}, {}],
+         "layout": {"holo_band_mm": [27.14, 56.8]}}
 # the harness's escapeHtml does nothing: use a real one
 ESCAPE = 'const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");\n'
 
@@ -45,7 +46,7 @@ def test_saves_the_switch_and_reads_the_answer_back():
 def test_shows_songs_minutes_picture_and_tracks_with_titles_escaped():
     render(STATE, """
 const list = $("#mixtape-cd-tracks").innerHTML;
-check($("#mixtape-cd-summary").textContent === "2 songs, 6 min · picture starts at 27.0 mm", $("#mixtape-cd-summary").textContent);
+check($("#mixtape-cd-summary").textContent === "2 songs, 6 min · picture starts at 27.1 mm", $("#mixtape-cd-summary").textContent);
 check(list.includes("&lt;b>One") && !list.includes("<b>"), "title is escaped");
 check(list.includes("A &amp; B") && list.includes(">3:25<") && list.includes(">2:05<"), list);
 check($("#mixtape-cd-note").textContent === "Old players note.", "note");
