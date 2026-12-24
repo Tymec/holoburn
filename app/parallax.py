@@ -229,15 +229,16 @@ class Space:
 
 
 def free_space(bands: Sequence[dict[str, Any]], rim: float, *, estimated: bool = False) -> Space:
-    """What the layout's data rings leave. `estimated`: a DVD video's size is only known once it is made, so leave a bit
-    more room."""
+    """What the layout's data rings leave; beside a middle ring, the wider side. `estimated`: a DVD video's size is only
+    known once it is made, so leave a bit more room."""
     lo, hi = 0.0, float(rim)
     for b in bands:
         r0, r1 = float(b["r0_mm"]), float(b["r1_mm"])
         if r1 <= r0 + 0.02:
             continue
         slack = 0.3 + 0.03 * (r1 - r0) if estimated else 0.0
-        if b["zone"] == "inner":
+        rim_side = b["zone"] == "middle" and hi - r1 > r0 - max(lo, RING_INNER_MM)
+        if b["zone"] == "inner" or rim_side:
             lo = max(lo, r1 + slack)
         else:
             hi = min(hi, r0 - slack)

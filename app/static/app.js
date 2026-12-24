@@ -17559,7 +17559,8 @@ function toggleOpticalTurntable() {
     const lba = (r) => Math.round(((Math.max(rIn, Math.min(rOut, r)) ** 2 - rIn ** 2) / (rOut ** 2 - rIn ** 2)) * total);
     const up = (n) => Math.ceil(n / align) * align;
     const down = (n) => Math.floor(n / align) * align;
-    const mb = (sectors) => Math.floor((Math.max(0, sectors - 8) * 2048) / 100000) / 10; // 8 spare: guide and playlist
+    const share = lay.share ?? 1; // files with the picture running through them take only a part of the turns
+    const mb = (sectors) => Math.floor((Math.max(0, sectors - 8) * share * 2048) / 100000) / 10; // 8 spare: guide and playlist
     return {
       outer_mb: mb(down(total - (lay.tail_sectors ?? lay.disc_id_sectors ?? 0)) - up(lba(far))),
       inner_mb: mb(down(lba(near)) - up(lay.metadata_sectors)),
