@@ -3378,7 +3378,7 @@ function renderOutputs() {
         ? `<button type="button" class="asset-link-pill" data-proj-open-id="${escapeHtml(it.project_id)}" title="Open the saved project this disc was made from in Projects">Project: ${escapeHtml(it.project_name)} ${GO_ICON}</button>`
         : "";
       const mixtapeBadge = mx
-        ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${mx.zone === "both" ? "both rings" : `${escapeHtml(mx.zone || "outer")} ring`}"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${(mx.zone === "both" && mx.bands?.length ? mx.bands : [{ zone: mx.zone, r0_mm: mx.data_band_mm?.[0], r1_mm: mx.data_band_mm?.[1] }]).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0_mm ?? "?"}–${b.r1_mm ?? "?"} mm`).join(" + ")})</div>`
+        ? `<div class="out-mixtape-pill" title="Hybrid ISO-9660 + Joliet filesystem embedded in ${mx.zone === "both" ? "both rings" : `${escapeHtml(mx.zone || "outer")} ring`}"><svg class="ico ico-sm"><use href="#i-mixtape"/></svg> Mixtape · ${mx.file_count || 0} file${(mx.file_count || 0) === 1 ? "" : "s"} · ${fmtBytes(mx.data_bytes || 0)} (${(mx.zone === "both" && mx.bands?.length ? mx.bands : [{ zone: mx.zone, r0_mm: mx.data_band_mm?.[0], r1_mm: mx.data_band_mm?.[1] }]).map((b) => `${b.zone === "inner" ? "Inner" : b.zone === "middle" ? "Middle" : "Outer"} ${b.r0_mm ?? "?"}–${b.r1_mm ?? "?"} mm`).join(" + ")}${mx.hidden ? ", inside the picture" : ""})</div>`
         : "";
       const mixtapeFiles = mx && Array.isArray(mx.files) && mx.files.length
         ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLOBURN_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
@@ -10397,8 +10397,8 @@ const HELP_TOPICS = {
   },
   mixtape_zone: {
     category: "Mixtape",
-    title: "Outer Rim vs. Inner Hub Data Ring",
-    desc: "Mixtape data overwrites hologram sectors, so the hologram has to stay clear of the data ring: its footprint (Width, Large, Move X/Y) must not reach into the ring. Several copies are fine, because each one reaches as far as the first. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward. Both Rings splits whole files between the two (a file is never cut in two) and leaves the hologram the space between them; CDs take one ring only. A ring limit is the most MB of your files that ring may take: if they do not fit, HoloBurn says so and leaves nothing out.",
+    title: "Where the Data Ring Lies",
+    desc: "Mixtape data overwrites hologram sectors, so the hologram has to stay clear of the data ring: its footprint (Width, Large, Move X/Y) must not reach into the ring. Several copies are fine, because each one reaches as far as the first. The Mixtape toggle on the Hologram form switches off and explains why while this is violated. DVD-R stores data at constant linear density, so the outer circumference at 58 mm holds 2.4× more bytes per millimeter of radius than the inner hub at 24 mm. Outer Rim puts the tiny metadata header (<0.002 mm) at the hub and places all file data in a thin outer ring; Inner Hub packs everything contiguously from 24 mm outward. Both Rings splits whole files between the two (a file is never cut in two) and leaves the hologram the space between them; CDs take one ring only. A ring limit is the most MB of your files that ring may take: if they do not fit, HoloBurn says so and leaves nothing out. Middle Ring puts the files partway out, centred or from a radius you pick, with picture on both sides; it still shows as a grey band, and CDs and DVD player discs cannot use it. Run the picture through the files (Experimental) spreads the files over a wider area instead: the picture gets fainter there, and this was not tried on a real disc yet.",
     rec: "Outer Rim (Recommended) for 3D holograms and centered art; Inner Hub if your hologram or Zoetrope relies on the very outer rim.",
     visual: "mixtape_ring",
   },
@@ -13853,7 +13853,9 @@ function lockBdrBand(form, lock) {
   const hint = sel.parentElement?.querySelector(".hint");
   if (hint) {
     hint.dataset.base ??= hint.textContent;
-    hint.textContent = lock ? "Full disc: the Mixtape data sits on the outer ring." : hint.dataset.base;
+    const placed = window.mixtapeState?.hidden || window.mixtapeState?.zone === "middle";
+    const why = placed ? "Full disc: the Mixtape files need their exact place on the disc." : "Full disc: the Mixtape data sits on the outer ring.";
+    hint.textContent = lock ? why : hint.dataset.base;
   }
 }
 function restoreBdr(form, params) {
@@ -17445,6 +17447,7 @@ function toggleOpticalTurntable() {
   window.mixtapeState = mixtapeState;
   Object.assign(mixtapeState, { dvd_player: false, tv: "pal", aspect: "16:9", keep_originals: true, dvd_problem: null });
   Object.assign(mixtapeState, { cd_player: false, cd_problem: null, cd_note: "", audio_cd: null });
+  Object.assign(mixtapeState, { middle_mm: null, hidden: false, share: 0.25, hidden_problem: null });
 
   // "12 songs, 48 min"
   const cdAlbumText = (songs, minutes) => `${songs} song${songs === 1 ? "" : "s"}, ${minutes ? Math.max(1, Math.round(minutes)) : 0} min`;
@@ -17535,20 +17538,26 @@ function toggleOpticalTurntable() {
     if (!lay) return [];
     const list = lay.bands?.length ? lay.bands.map((b) => ({ zone: b.zone, r0: Number(b.r0_mm), r1: Number(b.r1_mm) }))
       : Array.isArray(lay.data_band_mm)
-        ? [{ zone: lay.zone === "inner" ? "inner" : "outer", r0: Number(lay.data_band_mm[0]), r1: Number(lay.data_band_mm[1]) }]
+        ? [{ zone: ["inner", "middle"].includes(lay.zone) ? lay.zone : "outer", r0: Number(lay.data_band_mm[0]), r1: Number(lay.data_band_mm[1]) }]
         : [];
     return list.filter((b) => b.r1 > b.r0 + 0.02);
   }
   const mixtapeBandText = (bands) => bands.map((b) => `${b.r0}–${b.r1} mm`).join(" + ");
-  const zoneName = (z) => (z === "both" ? "Both Rings" : z === "inner" ? "Inner Hub" : "Outer Rim");
+  const zoneName = (z) => ({ both: "Both Rings", inner: "Inner Hub", middle: "Middle Ring" })[z] || "Outer Rim";
+  const ringWord = (z) => ({ inner: "Inner", middle: "Middle" })[z] || "Outer";
 
   // The ring the files leave free on the disc of a generator form, null when that disc gets no files.
-  window.mixtapeSpace = (form) => {
+  // The layout of the files a generator form puts on its disc, null when that disc gets none.
+  function filesLayout(form) {
     const lay = mixtapeState.layout;
     const own = mixtapeGenSeed === mixtapeState.enabled ? mixtapeGenEnabled[form] : undefined;
     if (!(own ?? mixtapeState.enabled) || !(mixtapeState.files.length || mixtapeState.include_guide)) return null;
-    if (!lay || !lay.fits || lay.limit_error) return null;
-    const bands = mixtapeBands(lay);
+    return !lay || !lay.fits || lay.limit_error || !mixtapeBands(lay).length ? null : lay;
+  }
+  // Null too when the picture runs through the files: nothing is fitted around them then.
+  window.mixtapeSpace = (form) => {
+    const lay = filesLayout(form);
+    const bands = lay && !lay.hidden ? mixtapeBands(lay) : [];
     return bands.length ? freeSpace(bands, Number(lay.r_outer_mm) || 58, !!mixtapeState.dvd_player) : null;
   };
 
@@ -17579,7 +17588,8 @@ function toggleOpticalTurntable() {
         reach = holoReach({ ...v, bdr: isBdrPresetId(activePresetId()) }, holoPicAspect(v));
       }
     } catch (_) {}
-    if (mixtapeState.cd_player || !reach || !lay?.total_sectors) return "";
+    // The limits below are those of the outer and inner rings; files inside the picture do not cut it off.
+    if (mixtapeState.cd_player || !reach || !lay?.total_sectors || lay.hidden || lay.zone === "middle") return "";
     const room = mixtapeRingRoom(lay, reach.near, reach.far);
     const name = { hologram: "Hologram", tilt: "Tilt", zoetrope: "Zoetrope" }[tab];
     return `Without touching the picture on the ${name} tab: the outer ring holds up to ${room.outer_mb} MB, the inner ring up to ${room.inner_mb} MB.`;
@@ -17629,13 +17639,14 @@ function toggleOpticalTurntable() {
 
   window.mixtapeBandText = () => {
     const bands = hasActiveMixtapeData() && mixtapeState.layout ? mixtapeBands(mixtapeState.layout) : [];
-    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
+    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : mixtapeState.layout.hidden ? "Files inside the picture" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
   };
 
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
-    if (!window.mixtapeSpace(opts.form)) return null;
-    const bands = mixtapeBands(mixtapeState.layout);
+    const lay = filesLayout(opts.form);
+    if (!lay) return null;
+    const bands = mixtapeBands(lay);
 
     for (const band of bands) {
       const r0 = band.r0 * pxPerMm;
@@ -17647,23 +17658,25 @@ function toggleOpticalTurntable() {
       ctx.beginPath();
       ctx.arc(cx, cy, r1, 0, Math.PI * 2);
       ctx.arc(cx, cy, r0, 0, Math.PI * 2, true);
-      ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+      ctx.fillStyle = lay.hidden ? "rgba(56, 189, 248, 0.12)" : "rgba(56, 189, 248, 0.22)";
       ctx.fill("evenodd");
 
       // Crisp dashed boundary circle between hologram and data zone
-      ctx.beginPath();
-      ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
       ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
       ctx.lineWidth = Math.max(1.25, pxPerMm * 0.25);
       ctx.setLineDash([5, 4]);
-      ctx.stroke();
+      for (const edge of band.zone === "middle" ? [r0, r1] : [splitR]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, edge, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
 
       if (opts.label !== false) {
         // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
         const midR = (r0 + r1) * 0.5;
         const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
-        const tag = `${mixtapeState.cd_player ? "MUSIC" : "DATA"} ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
+        const tag = `${mixtapeState.cd_player ? "MUSIC" : lay.hidden ? "FILES" : "DATA"} ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
         ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -17758,15 +17771,19 @@ function toggleOpticalTurntable() {
     ctx.fill("evenodd");
     ctx.restore();
 
-    // Hologram Band (iridescent sheen)
-    const h0 = Number(lay.holo_band_mm?.[0] ?? lay.r_inner_mm) * pxPerMm;
-    const h1 = Number(lay.holo_band_mm?.[1] ?? lay.r_outer_mm) * pxPerMm;
-    if (h1 > h0 + 0.5) {
+    // Hologram Band (iridescent sheen): every part the files leave free (two beside a middle ring), and the whole disc
+    // when the picture runs through the files.
+    const h0 = Number(lay.hidden ? lay.r_inner_mm : lay.holo_band_mm?.[0] ?? lay.r_inner_mm) * pxPerMm;
+    const h1 = Number(lay.hidden ? lay.r_outer_mm : lay.holo_band_mm?.[1] ?? lay.r_outer_mm) * pxPerMm;
+    const free = lay.zone === "middle" && !lay.hidden && lay.free_bands?.length
+      ? lay.free_bands.map((b) => [Number(b.start_mm) * pxPerMm, Number(b.end_mm) * pxPerMm]) : [[h0, h1]];
+    for (const [f0, f1] of free) {
+      if (f1 <= f0 + 0.5) continue;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, cy, h1, 0, Math.PI * 2);
-      ctx.arc(cx, cy, h0, 0, Math.PI * 2, true);
-      const holoGrad = ctx.createLinearGradient(cx - h1, cy - h1, cx + h1, cy + h1);
+      ctx.arc(cx, cy, f1, 0, Math.PI * 2);
+      ctx.arc(cx, cy, f0, 0, Math.PI * 2, true);
+      const holoGrad = ctx.createLinearGradient(cx - f1, cy - f1, cx + f1, cy + f1);
       holoGrad.addColorStop(0, "rgba(192, 132, 252, 0.34)");
       holoGrad.addColorStop(0.35, "rgba(244, 114, 182, 0.28)");
       holoGrad.addColorStop(0.7, "rgba(129, 140, 248, 0.30)");
@@ -17794,13 +17811,16 @@ function toggleOpticalTurntable() {
       dataGrad.addColorStop(0, "rgba(14, 165, 233, 0.68)");
       dataGrad.addColorStop(1, "rgba(56, 189, 248, 0.88)");
       ctx.fillStyle = dataGrad;
+      ctx.globalAlpha = lay.hidden ? 0.4 : 1; // the picture shows through the file area
       ctx.fill("evenodd");
+      ctx.globalAlpha = 1;
 
       // Concentric data tracks
       ctx.strokeStyle = "rgba(224, 242, 254, 0.35)";
       ctx.lineWidth = 0.8 * dpr;
       const step = Math.max(3 * dpr, (drawD1 - drawD0) / 8);
-      for (let rr = drawD0 + step * 0.5; rr < drawD1; rr += step) {
+      // No rings for hidden files: at this size they would show a pattern the disc does not have.
+      for (let rr = drawD0 + step * 0.5; rr < drawD1 && !lay.hidden; rr += step) {
         ctx.beginPath();
         ctx.arc(cx, cy, rr, 0, Math.PI * 2);
         ctx.stroke();
@@ -17808,12 +17828,14 @@ function toggleOpticalTurntable() {
 
       // Split boundary line
       const splitR = band.zone === "inner" ? drawD1 : drawD0;
-      ctx.beginPath();
-      ctx.arc(cx, cy, splitR, 0, Math.PI * 2);
       ctx.strokeStyle = T.light ? T.pillText : "#e0f2fe";
       ctx.lineWidth = 1.5 * dpr;
       ctx.setLineDash([5 * dpr, 4 * dpr]);
-      ctx.stroke();
+      for (const edge of band.zone === "middle" ? [drawD0, drawD1] : [splitR]) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, edge, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.setLineDash([]);
       ctx.restore();
     }
@@ -17871,18 +17893,19 @@ function toggleOpticalTurntable() {
       ctx.fillText(mixtapeIsCd() ? "PICTURE ZONE" : "HOLOGRAM ZONE", cx, cy - holoMid - 5 * dpr);
       ctx.font = fontXs;
       ctx.fillStyle = T.light ? "rgba(30, 27, 75, 0.85)" : "rgba(226, 232, 240, 0.85)";
-      ctx.fillText(`${Number(lay.holo_band_mm?.[0] ?? 24).toFixed(1)}–${Number(lay.holo_band_mm?.[1] ?? 58).toFixed(1)} mm`, cx, cy - holoMid + 8 * dpr);
+      ctx.fillText(`${(h0 / pxPerMm).toFixed(1)}–${(h1 / pxPerMm).toFixed(1)} mm`, cx, cy - holoMid + 8 * dpr);
     }
 
     // Data ring callout pill(s) at 6 o'clock
     ctx.font = fontXs;
     const pills = hasBand
-      ? bands.map((band) => ({ ...band, text: `${mixtapeState.cd_player ? "MUSIC" : "DATA"} (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
+      ? bands.map((band) => ({ ...band, text: `${mixtapeState.cd_player ? "MUSIC" : lay.hidden ? "FILES" : "DATA"} (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
       : [{ zone: lay.zone === "inner" ? "inner" : "outer", r0: 0, r1: 0, text: `NO DATA FILES (${String(lay.zone).toUpperCase()} READY)` }];
     for (const pill of pills) {
       const tw = ctx.measureText(pill.text).width + 16 * dpr;
       const th = 20 * dpr;
-      const pillY = cy + rOut - (pill.zone === "outer" ? Math.max(12 * dpr, (pill.r1 - pill.r0) * pxPerMm * 0.5) : rOut - rIn - 14 * dpr);
+      const pillY = pill.zone === "middle" ? cy + (pill.r0 + pill.r1) * 0.5 * pxPerMm
+        : cy + rOut - (pill.zone === "outer" ? Math.max(12 * dpr, (pill.r1 - pill.r0) * pxPerMm * 0.5) : rOut - rIn - 14 * dpr);
       const clampedY = Math.max(cy + rIn + 14 * dpr, Math.min(cy + rOut - 12 * dpr, pillY));
       ctx.fillStyle = T.pill;
       ctx.beginPath();
@@ -18029,9 +18052,9 @@ function toggleOpticalTurntable() {
       const fit = pictureFit(key);
       // Files the ring limits refuse block every generator, like the server does.
       const cd = mixtapeState.cd_player;
-      const conflict = dvdMixtapeConflict(bar) || cdMixtapeConflict(bar) || (lay && !lay.fits ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
+      const conflict = dvdMixtapeConflict(bar) || cdMixtapeConflict(bar) || (lay && !lay.fits && !(lay.hidden && lay.limit_error) ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
       const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
-      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && !cd && effN > 0 && ["outer", "both"].includes(mixtapeState.zone));
+      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && !cd && effN > 0 && (mixtapeState.hidden || mixtapeState.zone !== "inner"));
       bar.classList.toggle("is-blocked", !!conflict);
       const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (qchk) qchk.disabled = !!conflict;
@@ -18057,7 +18080,8 @@ function toggleOpticalTurntable() {
           const a = mixtapeState.audio_cd;
           sum.textContent = `Active · Audio CD, ${cdAlbumText(a.track_count, a.minutes)} · picture from ${Number(lay.holo_band_mm[0]).toFixed(1)} mm`;
         } else if (lay) {
-          const where = mixtapeBands(lay).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
+          const rings = mixtapeBands(lay).map((b) => `${ringWord(b.zone)} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
+          const where = lay.hidden ? `Inside the picture: ${rings}` : rings;
           const dvd = lay.dvd_video ? ` · DVD video ${aboutMb(lay.dvd_video.estimated_bytes)}` : "";
           sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"} (${fmtBytes(lay.data_bytes || 0)})${dvd} · ${where}`;
         } else {
@@ -18071,7 +18095,9 @@ function toggleOpticalTurntable() {
   function renderMixtapeDvd() {
     const lay = mixtapeState.layout;
     const on = mixtapeState.dvd_player;
-    const problem = mixtapeState.dvd_problem;
+    const problem = mixtapeState.dvd_problem || (on ? null
+      : mixtapeState.hidden ? "Turn off Run the picture through the files to use this."
+        : mixtapeState.zone === "middle" ? "A DVD player disc cannot use a middle ring. Pick another data ring to use this." : null);
     const toggle = $("#mixtape-dvd-player");
     if (toggle) {
       toggle.checked = on;
@@ -18106,7 +18132,8 @@ function toggleOpticalTurntable() {
 
   function renderMixtapeCd() {
     const on = mixtapeState.cd_player;
-    const problem = mixtapeState.cd_problem;
+    const problem = mixtapeState.cd_problem
+      || (!on && mixtapeState.hidden ? "Turn off Run the picture through the files to use this." : null);
     const toggle = $("#mixtape-cd-player");
     if (toggle) {
       toggle.checked = on;
@@ -18147,12 +18174,60 @@ function toggleOpticalTurntable() {
       $(sel)?.classList.toggle("hidden", on);
     }
     $("#mixtape-kpi-playtime-box")?.classList.toggle("hidden", on);
-    for (const [sel, song, file] of [["#mixtape-kpi-data-title", "Music Ring", "Data Ring"], ["#mixtape-kpi-files-title", "Songs", "Disc Files"]]) {
+    for (const [sel, song, file] of [["#mixtape-kpi-data-title", "Music Ring", mixtapeState.hidden ? "File Area" : "Data Ring"], ["#mixtape-kpi-files-title", "Songs", "Disc Files"]]) {
       if ($(sel)) $(sel).textContent = on ? song : file;
     }
     if (on) $("#mixtape-player-note")?.classList.add("hidden");
     const uses = $("#mixtape-enabled-toggle-uses");
     if (uses) uses.textContent = on ? "Every 2D Art and Zoetrope CD build includes them." : "Every Hologram, Tilt, 2D Art and Zoetrope build includes them.";
+  }
+
+  function renderMixtapeHidden() {
+    const lay = mixtapeState.layout;
+    const on = mixtapeState.hidden;
+    const problem = mixtapeState.hidden_problem;
+    const toggle = $("#mixtape-hidden");
+    if (toggle) {
+      toggle.checked = on;
+      // Not `disabled`, as for the DVD switch: it can always be turned off.
+      if (problem && !on) toggle.setAttribute("aria-disabled", "true");
+      else toggle.removeAttribute("aria-disabled");
+    }
+    const reason = $("#mixtape-hidden-reason");
+    if (reason) {
+      reason.textContent = !problem ? "" : on ? `${problem} Generating with this Mixtape will be refused.` : problem;
+      reason.classList.toggle("hidden", !problem);
+      reason.classList.toggle("is-error", on);
+    }
+    $("#mixtape-hidden-options")?.classList.toggle("hidden", !on);
+    const range = $("#mixtape-share");
+    const percent = Math.round(mixtapeState.share * 100);
+    if (range && document.activeElement !== range) range.value = String(percent);
+    if ($("#mixtape-share-val")) $("#mixtape-share-val").textContent = `${percent} %`;
+    if ($("#mixtape-hidden-summary")) $("#mixtape-hidden-summary").textContent = (on && lay?.summary) || "";
+    const wide = $("#mixtape-hidden-wide");
+    if (wide) {
+      const names = (on && lay?.wide_files && lay.wide_file_names) || [];
+      const more = names.length ? lay.wide_files - names.length : 0;
+      wide.textContent = names.length ? `These files may show as thin rings: ${names.join(", ")}${more > 0 ? `, and ${more} more` : ""}.` : "";
+      wide.classList.toggle("hidden", !names.length);
+    }
+  }
+
+  // Where a middle ring starts, and the start radii the staged files allow.
+  function renderMixtapeMiddle() {
+    const lay = mixtapeState.layout;
+    const shown = mixtapeState.zone === "middle" && !mixtapeState.cd_player;
+    $("#mixtape-middle")?.classList.toggle("hidden", !shown);
+    const inp = $("#mixtape-middle-mm");
+    if (inp && document.activeElement !== inp) inp.value = mixtapeState.middle_mm || "";
+    const hint = $("#mixtape-middle-hint");
+    if (hint) {
+      const range = lay?.middle_range_mm;
+      const now = shown && range && lay.middle_mm != null
+        ? ` Now at ${Number(lay.middle_mm).toFixed(1)} mm. These files allow ${Number(range[0]).toFixed(1)} to ${Number(range[1]).toFixed(1)} mm.` : "";
+      hint.textContent = `Leave it empty to keep the ring centered.${now}`;
+    }
   }
 
   function renderMixtapeUI() {
@@ -18177,6 +18252,8 @@ function toggleOpticalTurntable() {
     }
     renderMixtapeDvd();
     renderMixtapeCd();
+    renderMixtapeHidden();
+    renderMixtapeMiddle();
     const guideChk = $("#mixtape-include-guide");
     if (guideChk) guideChk.checked = !!mixtapeState.include_guide;
     const playlistChk = $("#mixtape-include-playlist");
@@ -18186,9 +18263,11 @@ function toggleOpticalTurntable() {
       const isAct = btn.dataset.zone === mixtapeState.zone;
       btn.classList.toggle("active", isAct);
       btn.setAttribute("aria-checked", isAct ? "true" : "false");
-      if (btn.dataset.zone === "both") {
-        btn.disabled = mixtapeIsCd();
-        btn.title = btn.disabled ? "A CD holds the files in one ring only." : "";
+      if (btn.dataset.zone === "both" || btn.dataset.zone === "middle") {
+        const why = mixtapeIsCd() ? "A CD holds the files in one ring only."
+          : btn.dataset.zone === "middle" && mixtapeState.dvd_player ? "A DVD player disc cannot use a middle ring." : "";
+        btn.disabled = !!why;
+        btn.title = why;
       }
     });
 
@@ -18324,7 +18403,11 @@ function toggleOpticalTurntable() {
           : "—";
       }
       if ($("#mixtape-kpi-holo-mm")) {
-        $("#mixtape-kpi-holo-mm").textContent = `${lay.holo_band_mm[0]}–${lay.holo_band_mm[1]} mm`;
+        // Two bands beside a middle ring; the whole disc when the picture runs through the files.
+        const bands = lay.hidden ? [[lay.r_inner_mm, lay.r_outer_mm]]
+          : lay.zone === "middle" && lay.free_bands?.length ? lay.free_bands.filter((b) => b.end_mm > b.start_mm).map((b) => [b.start_mm, b.end_mm])
+            : [lay.holo_band_mm];
+        $("#mixtape-kpi-holo-mm").textContent = bands.map(([a, b]) => `${a}–${b} mm`).join(" + ");
       }
       if ($("#mixtape-kpi-playtime")) {
         const pt = lay.free_playtime || {};
@@ -18343,7 +18426,7 @@ function toggleOpticalTurntable() {
           warnEl.textContent = mixtapeState.audio_cd.error;
           warnEl.className = "mixtape-warn-banner is-error";
         }
-      } else if (!lay.fits) {
+      } else if (!lay.fits && !(lay.hidden && lay.limit_error)) { // hidden files say themselves why they do not fit
         if (fitBadge) fitBadge.textContent = "Over Capacity";
         if (warnEl) {
           warnEl.textContent = `Files exceed disc capacity by ${fmtBytes(lay.overflow_bytes)}. Remove files or select a larger disc preset.`;
@@ -18396,7 +18479,7 @@ function toggleOpticalTurntable() {
     const sel = $("#mixtape-target-iso");
     return sel?.selectedOptions?.[0]?.dataset.media === "cd";
   }
-  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize) {
+  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize, hidden = false) {
     const rings = zone === "both" ? "both rings" : `${zone} ring`;
     if (cd) {
       return {
@@ -18410,11 +18493,13 @@ function toggleOpticalTurntable() {
     }
     return {
       title: inPlace ? "Splice Mixtape Into Existing ISO?" : "Create Hybrid Copy of ISO?",
-      alertHtml: inPlace
+      alertHtml: hidden
+        ? `Spread <strong>${count}</strong> Mixtape file(s) through the picture ${inPlace ? "of the selected ISO" : `on a copy of the selected ISO${isoSize ? ` (${isoSize})` : ""}`}${bandText ? ` (${bandText})` : ""}?`
+        : inPlace
         ? `Write <strong>${count}</strong> Mixtape file(s) into the <strong>${rings}</strong>${bandText ? ` (${bandText})` : ""} of the selected ISO?`
         : `Duplicate the selected ISO${isoSize ? ` (${isoSize})` : ""} and embed <strong>${count}</strong> Mixtape file(s) into the new copy?`,
       details: inPlace
-        ? "Sectors outside the Mixtape data band remain untouched. HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was."
+        ? `${hidden ? "The files are written over parts of the picture." : "Sectors outside the Mixtape data band remain untouched."} HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked, so it needs free disk space equal to the ISO's size while it works. If anything fails or you cancel, the ISO stays as it was.`
         : "Original hologram ISO stays completely unchanged.",
       okText: inPlace ? "Update ISO" : "Create Hybrid Copy",
     };
@@ -18449,6 +18534,7 @@ function toggleOpticalTurntable() {
       const q = new URLSearchParams({
         check: "true", zone: mixtapeState.zone, include_guide: mixtapeState.include_guide ? "true" : "false",
         outer_max_mb: mixtapeState.outer_max_mb, inner_max_mb: mixtapeState.inner_max_mb,
+        hidden: mixtapeState.hidden ? "true" : "false", share: mixtapeState.share, middle_mm: mixtapeState.middle_mm || 0,
       });
       try {
         const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/mixtape?${q}`);
@@ -18459,7 +18545,7 @@ function toggleOpticalTurntable() {
     mixtapeApplyInfo = res;
     if (btn) btn.disabled = !itemId || !!res?.reason;
     if (out) {
-      const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
+      const room = res?.room && mixtapeState.zone !== "middle" ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
       const text = itemId || res ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
       out.textContent = text;
       out.className = itemId ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
@@ -18473,7 +18559,11 @@ function toggleOpticalTurntable() {
     const turnedOn = !mixtapeState.enabled && !mixtapeState.files.length && !!data.enabled && !!data.files?.length;
     mixtapeState.enabled = !!data.enabled;
     mixtapeState.volume_label = data.volume_label || "HOLOBURN_MIXTAPE";
-    mixtapeState.zone = ["inner", "both"].includes(data.zone) ? data.zone : "outer";
+    mixtapeState.zone = ["inner", "both", "middle"].includes(data.zone) ? data.zone : "outer";
+    mixtapeState.middle_mm = Number(data.middle_mm) || null;
+    mixtapeState.hidden = !!data.hidden;
+    mixtapeState.share = Number(data.share) || 0.25;
+    mixtapeState.hidden_problem = data.hidden_problem || null;
     mixtapeState.outer_max_mb = Number(data.outer_max_mb) || 0;
     mixtapeState.inner_max_mb = Number(data.inner_max_mb) || 0;
     mixtapeState.include_guide = data.include_guide !== false;
@@ -18515,6 +18605,9 @@ function toggleOpticalTurntable() {
     if (patch.enabled !== undefined) fd.append("enabled", patch.enabled ? "true" : "false");
     if (patch.volume_label !== undefined) fd.append("volume_label", patch.volume_label);
     if (patch.zone !== undefined) fd.append("zone", patch.zone);
+    if (patch.middle_mm !== undefined) fd.append("middle_mm", patch.middle_mm);
+    if (patch.hidden !== undefined) fd.append("hidden", patch.hidden ? "true" : "false");
+    if (patch.share !== undefined) fd.append("share", patch.share);
     if (patch.outer_max_mb !== undefined) fd.append("outer_max_mb", patch.outer_max_mb);
     if (patch.inner_max_mb !== undefined) fd.append("inner_max_mb", patch.inner_max_mb);
     if (patch.include_guide !== undefined) fd.append("include_guide", patch.include_guide ? "true" : "false");
@@ -18769,6 +18862,16 @@ function toggleOpticalTurntable() {
       saveMixtapeConfig({ [`${ring}_max_mb`]: Math.max(0, Number(e.target.value) || 0) });
     });
   }
+
+  $("#mixtape-middle-mm")?.addEventListener("change", (e) => {
+    saveMixtapeConfig({ middle_mm: Math.max(0, Number(e.target.value) || 0) }); // 0: centred
+  });
+  $("#mixtape-hidden")?.addEventListener("click", (e) => {
+    if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
+  });
+  $("#mixtape-hidden")?.addEventListener("change", (e) => saveMixtapeConfig({ hidden: e.target.checked }));
+  $("#mixtape-share")?.addEventListener("input", (e) => { $("#mixtape-share-val").textContent = `${e.target.value} %`; });
+  $("#mixtape-share")?.addEventListener("change", (e) => saveMixtapeConfig({ share: Number(e.target.value) / 100 }));
 
   $("#mixtape-dvd-player")?.addEventListener("click", (e) => {
     if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
@@ -19247,7 +19350,7 @@ function toggleOpticalTurntable() {
     const info = mixtapeApplyInfo;
     const dlg = mixtapeApplyDialog(
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
-      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "",
+      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "", mixtapeState.hidden,
     );
     if (mixtapeState.dvd_player) dlg.details += " Audio and video are also converted for DVD players. That takes time, and you can cancel it.";
     const ok = await confirmDialog({ ...dlg, danger: false });
@@ -19260,6 +19363,9 @@ function toggleOpticalTurntable() {
     fd.append("outer_max_mb", mixtapeState.outer_max_mb);
     fd.append("inner_max_mb", mixtapeState.inner_max_mb);
     fd.append("include_guide", mixtapeState.include_guide ? "true" : "false");
+    fd.append("hidden", mixtapeState.hidden ? "true" : "false");
+    fd.append("share", mixtapeState.share);
+    fd.append("middle_mm", mixtapeState.middle_mm || 0);
     const r = await send(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
     if (!r.ok) {
       await showFailed(r, mixtapeTargetIsCd() ? "Could not rebuild the ISO." : "Could not add the files to the ISO.");

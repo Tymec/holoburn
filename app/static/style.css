@@ -4254,9 +4254,12 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
 
 .mixtape-zone-cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s2);
 }
+.mixtape-middle { margin-top: var(--s2); }
+#mixtape-ring-room:empty, .mixtape-limits:not(:has(label:not(.hidden))) { display: none; }
+.mixtape-middle .hint { margin: var(--s1) 0 0; }
 .mixtape-dvd { display: flex; flex-direction: column; gap: var(--s2); }
 .mixtape-dvd p, .mixtape-dvd .mixtape-warn-banner { margin: 0; }
 .mixtape-dvd > label:first-child { align-self: flex-start; }
