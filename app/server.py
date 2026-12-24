@@ -13087,7 +13087,7 @@ def _mixtape_free_bytes(preset: str, new_media: Any = None, largest: float = 1.0
     used = {b["zone"]: b["bytes"] for b in lay["bands"]}
     zones = ("outer", "inner") if doc["zone"] == "both" else (doc["zone"],)
     set_ring = "inner" if doc["zone"] == "inner" else "outer"  # the DVD video's ring
-    left = {z: doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) - (dvd_bytes if z == set_ring else 0) for z in zones if doc[f"{z}_max_mb"]}
+    left = {z: doc[f"{z}_max_mb"] * 1_000_000 - used.get(z, 0) - (dvd_bytes if z == set_ring else 0) for z in zones if doc.get(f"{z}_max_mb")}
     if set_ring in left and left[set_ring] < 0:
         return 0
     if len(left) == len(zones):
