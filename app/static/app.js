@@ -18324,6 +18324,7 @@ function toggleOpticalTurntable() {
   };
 
   window.loadMixtapeTab = async function loadMixtapeTab(preselectOutputId) {
+    if (!$("#media-crumbs")?.innerHTML.trim()) openMediaFolder(""); // the first visit; not awaited: a share can be slow
     await Promise.all([loadMixtapeStaging(), refreshMixtapeDropdowns(preselectOutputId)]);
     drawMixtapeDiscCanvas();
   };
@@ -18762,8 +18763,6 @@ function toggleOpticalTurntable() {
       showMediaStatus(failReason(err) || "The cover could not be opened.", "error");
     }
   });
-  openMediaFolder("");
-
   // Dropzone interactions
   const dz = $("#mixtape-dropzone");
   if (dz) {

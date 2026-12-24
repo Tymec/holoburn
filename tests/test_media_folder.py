@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 import threading
@@ -48,6 +49,8 @@ def music(tmp_path_factory):
     (root / "Broken").mkdir()
     (root / "Broken" / "bad.flac").write_bytes(b"not music")
     (root / ".hidden").mkdir()
+    (root / "...And Dots").mkdir()
+    tone(root / "...And Dots" / "...one.wav")
     (top / "secret").mkdir()
     tone(top / "secret" / "s.wav")
     (root / "way out").symlink_to(top / "secret")
@@ -82,13 +85,61 @@ def test_not_set_up(client, monkeypatch):  # noqa: F811
 
 def test_browse_lists_folders_and_the_album(media):
     top = media.get("/api/media/browse").json()
-    assert top["folders"] == ["Broken", "Demos link", "Embedded", "The Sines"]  # no hidden one, no link that leads out
+    assert top["folders"] == ["...And Dots", "Broken", "Demos link", "Embedded", "The Sines"]  # no hidden one, no link that leads out
     assert top["album"] is None and top["parent"] is None
     d = media.get("/api/media/browse", params={"path": "The Sines/Pure Tones"}).json()
     assert d["parent"] == "The Sines" and d["folders"] == ["CD1", "CD2"]
     assert (d["album"]["title"], d["album"]["artist"], d["album"]["track_count"], d["album"]["has_cover"]) == ("Pure Tones", "The Sines", 3, True)
     plain = media.get("/api/media/browse", params={"path": "The Sines/Demos"}).json()["album"]
     assert plain["title"] == "Demos" and plain["tracks"] == ["1 start.wav", "2 middle.wav", "10 last.wav"]  # and not leak.wav
+
+
+def test_names_that_start_with_dots_or_are_not_utf8(media, tmp_path, monkeypatch):
+    dots = media.get("/api/media/browse", params={"path": "...And Dots"}).json()
+    assert dots["album"]["tracks"] == ["...one.wav"]
+    try:
+        os.mkdir(os.fsencode(tmp_path) + b"/Bj\xf6rk")
+    except OSError:
+        pytest.skip("this file system takes UTF-8 names only")
+    tone(tmp_path / "ok.wav")
+    monkeypatch.setattr(media.srv, "MEDIA_DIR", tmp_path)
+    r = media.get("/api/media/browse")
+    assert r.status_code == 200 and r.json()["folders"] == [] and r.json()["album"]["track_count"] == 1
+    assert wait_job(media, add(media, "").json()["job_id"]).status == "done"  # an album in the media folder itself
+    os.rename(tmp_path / "ok.wav", os.fsencode(tmp_path) + b"/\xf6.wav")
+    assert media.get("/api/media/browse").status_code == 200
+    r = add(media, "")
+    assert r.status_code == 400 and "Rename" in r.json()["detail"]
+
+
+def test_a_cancel_after_the_songs_are_in_is_refused(media, monkeypatch):
+    in_cover, go = threading.Event(), threading.Event()
+
+    def cover(*a):
+        in_cover.set()
+        go.wait(10)
+
+    monkeypatch.setattr(media.srv, "_import_album_cover", cover)
+    job_id = add(media, "Embedded").json()["job_id"]
+    assert in_cover.wait(20)
+    media.post(f"/api/jobs/{job_id}/cancel")
+    go.set()
+    assert wait_job(media, job_id).status == "done" and len(staged(media)["files"]) == 1
+
+
+def test_track_100_comes_after_track_11_in_the_playlist():
+    names = [f"{n:02d} - x.mp3" for n in range(1, 121)]
+    assert sorted(reversed(names), key=mf.natural_key) == names
+
+
+def test_an_album_can_use_both_limited_rings(client):  # noqa: F811
+    client.post("/api/mixtape/staging/config", data={"zone": "both", "outer_max_mb": "300", "inner_max_mb": "300"})
+    try:
+        free = client.srv._mixtape_free_bytes
+        one, many = free("dvd-5-120mm"), free("dvd-5-120mm", [(False, 200.0)] * 20, 0.05)
+        assert one == 300_000_000 and 500_000_000 < many <= 600_000_000
+    finally:
+        client.post("/api/mixtape/staging/config", data={"zone": "outer", "outer_max_mb": "0", "inner_max_mb": "0"})
 
 
 @pytest.mark.parametrize("path", ["..", "../secret", "The Sines/../../secret", "way out", ".hidden", "nope", "Embedded/one.mp3", "a\0b", "/etc"])
@@ -201,6 +252,8 @@ def test_one_bitrate_is_shared_by_all_tracks(client):  # noqa: F811
     assert kbps == 192 and need <= 150_000_000
     with pytest.raises(mm.MediaError, match="720 MB"):
         plan([song] * 24, 0, True, 150_000_000)
+    art = {**song, "duration_s": 200.0, "audio_codec": "mp3", "audio_kbps": 320.0, "size_bytes": 16_000_000, "has_cover": True}
+    assert plan([art] * 12, 0, False, 100_000_000)[0] == 256  # big embedded covers: smaller to convert than to copy
     small = {**song, "audio_codec": "mp3", "audio_kbps": 128.0, "size_bytes": 3_840_000}  # copied as it is
     assert plan([small] * 10, 320, False, 50_000_000)[1] < 39_000_000
 

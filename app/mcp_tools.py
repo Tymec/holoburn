@@ -1032,9 +1032,8 @@ def build_extra_tools(srv: ModuleType) -> list[Tool]:
             _need(action, args, "library_item_id")
             return await call_endpoint(srv.api_mixtape_add_from_library, library_item_id=args["library_item_id"], folder=args.get("folder"), preset=preset)
         if action == "add_album":
-            _need(action, args, "path")
             kw = {k: args[k] for k in ("audio_kbps", "keep_files") if k in args}
-            return await call_endpoint(srv.api_media_add_album, path=args["path"], preset=preset, **kw)
+            return await call_endpoint(srv.api_media_add_album, path=args.get("path") or "", preset=preset, **kw)
         if action == "update_file":
             _need(action, args, "file_id")
             return await call_endpoint(srv.api_mixtape_update_file, file_id=args["file_id"], folder=args.get("folder"), name=args.get("name"), preset=preset)

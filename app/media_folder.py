@@ -10,6 +10,7 @@ import io
 import os
 import re
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -23,11 +24,13 @@ COVER_NAMES = ("cover", "folder", "front", "albumart", "album")  # best first
 MAX_ENTRIES = 5000  # folders shown at one level
 MAX_TRACKS = 400
 MAX_COVER_BYTES = 50 * 1024 * 1024
-MAX_COVER_PIXELS = 60_000_000
+MAX_COVER_PIXELS = 20_000_000
+MAX_JPEG_PIXELS = 60_000_000  # Pillow reads a big JPEG at a smaller scale, which takes far less memory
 PROBE_TIMEOUT_S = 20
 
 # "CD1", "Disc 2", "disk-3", "CD 1 - The Beginning": the discs of one album
-_DISC_DIR = re.compile(r"^(?:cd|disc|disk)[\s._-]*\d+\b", re.IGNORECASE)
+_DISC_DIR = re.compile(r"^(?:cd|disc|disk)[\s._-]*\d+", re.IGNORECASE)
+_decode_lock = threading.Lock()  # one cover at a time: a big one takes a few hundred MB
 
 
 class MediaFolderError(Exception):
@@ -41,6 +44,20 @@ class NotThere(MediaFolderError):
 def natural_key(name: str) -> list[tuple[int, int, str]]:
     """2 before 10, and capitals make no difference."""
     return [(0, int(p), "") if p.isdecimal() else (1, 0, p.casefold()) for p in re.split(r"(\d+)", name) if p]
+
+
+def _hidden(name: str) -> bool:
+    """".cache" is hidden; "...And Justice for All" is an album."""
+    return name.startswith(".") and not name.startswith("..")
+
+
+def _readable(name: str) -> bool:
+    """False for a name that is not UTF-8 (from an old system): it can't be shown or sent to a browser."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _inside(path: Path, base: Path) -> Optional[Path]:
@@ -59,7 +76,7 @@ def resolve(root: Path, rel: str) -> Path:
     except (OSError, RuntimeError) as exc:
         raise MediaFolderError("The media folder is not there. Check that the share is mounted.") from exc
     parts = [p for p in str(rel or "").split("/") if p]
-    if any(p.startswith(".") for p in parts):  # hidden folders, "." and ".."
+    if any(p in (".", "..") or _hidden(p) for p in parts):  # hidden folders, "." and ".."
         raise NotThere("This folder is not in the media folder.")
     real = _inside(base.joinpath(*parts), base)
     if real is None or not real.is_dir():
@@ -74,7 +91,7 @@ def _scan(folder: Path, base: Path) -> tuple[list[str], list[Path]]:
     try:
         with os.scandir(folder) as it:
             for e in it:
-                if e.name.startswith("."):
+                if _hidden(e.name):
                     continue
                 try:
                     if e.is_symlink() and _inside(Path(e.path), base) is None:
@@ -127,6 +144,8 @@ def browse(root: Path, rel: str) -> dict[str, Any]:
     """What is in a folder: its subfolders and, if there is music in it, the album. Only the first track is opened."""
     folder = resolve(root, rel)
     base = root.resolve()
+    if not _readable(str(rel)):
+        raise NotThere("This folder is not in the media folder.")
     parts = [p for p in str(rel or "").split("/") if p]
     dirs, files = _scan(folder, base)
     audio, images = _album_files(folder, base, (dirs, files))
@@ -143,11 +162,12 @@ def browse(root: Path, rel: str) -> dict[str, Any]:
         album = {
             "title": tags.get("album") or (parts[-1] if parts else "Music"),
             "artist": tags.get("artist") or "",
-            "tracks": [p.name for p in audio[:MAX_TRACKS]],
+            "tracks": [p.name.encode("utf-8", "replace").decode() for p in audio[:MAX_TRACKS]],
             "track_count": len(audio),
             "size_bytes": size,
             "has_cover": _cover_file(images) is not None or bool(info.get("has_cover")),
         }
+    dirs = [d for d in dirs if _readable(d)]
     return {
         "path": "/".join(parts),
         "parent": "/".join(parts[:-1]) if parts else None,
@@ -164,6 +184,10 @@ def album_tracks(root: Path, rel: str) -> list[Path]:
         raise MediaFolderError("There is no music in this folder.")
     if len(audio) > MAX_TRACKS:
         raise MediaFolderError(f"This folder has {len(audio)} tracks. An album can have {MAX_TRACKS} at most.")
+    bad = next((p for p in audio if not _readable(str(p))), None)
+    if bad:
+        shown = bad.name.encode("utf-8", "replace").decode()
+        raise MediaFolderError(f"The name of '{shown}' or its folder has characters that can't be read. Rename it, then try again.")
     return audio
 
 
@@ -213,8 +237,8 @@ def cover_jpeg(root: Path, rel: str, max_side: int) -> Optional[bytes]:
         if not raw:
             continue
         try:
-            with Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP", "BMP", "GIF")) as im:
-                if im.width * im.height > MAX_COVER_PIXELS:
+            with _decode_lock, Image.open(io.BytesIO(raw), formats=("JPEG", "PNG", "WEBP", "BMP", "GIF")) as im:
+                if im.width * im.height > (MAX_JPEG_PIXELS if im.format == "JPEG" else MAX_COVER_PIXELS):
                     continue
                 im.draft("RGB", (max_side, max_side))
                 im = ImageOps.exif_transpose(im)
