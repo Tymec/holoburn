@@ -2352,6 +2352,7 @@
               <span class="visual-group-chip" id="mixtape-zone-chip">Outer Rim · 58.0 mm</span>
             </div>
             <p class="hint hidden" id="mixtape-cd-ring">The songs always lie in a ring at the hub, so ring choice and size limits have no effect.</p>
+            <p class="hint hidden" id="mixtape-bd-ring">A film for a Blu-ray player goes in one ring: choose the outer or the inner ring. Size limits have no effect.</p>
             <div class="mixtape-zone-cards" id="mixtape-zone-cards" role="radiogroup" aria-label="Data Ring Placement">
               <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" role="radio" aria-checked="true">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
@@ -2448,6 +2449,7 @@
             </label>
           </div>
           <p class="hint hidden" id="mixtape-cd-unused">A disc for CD players holds only the songs, so the guide, the playlist, the volume label and the folders have no effect.</p>
+          <p class="hint hidden" id="mixtape-bd-unused">A disc for Blu-ray players holds only the film, so the guide, the playlist and the folders have no effect.</p>
 
           <!-- Songs as music tracks of a CD (audio_cd.py) -->
           <div class="mixtape-dvd hidden" id="mixtape-cd">
@@ -2463,6 +2465,23 @@
               <div class="mixtape-warn-banner hidden" id="mixtape-cd-warnings" role="status"></div>
               <p class="hint" id="mixtape-cd-note"></p>
               <p class="hint">Not tried in a real CD player yet. Burning needs a blank CD-R.</p>
+            </div>
+          </div>
+
+          <!-- One film as a Blu-ray movie (bd_mixtape.py) -->
+          <div class="mixtape-dvd hidden" id="mixtape-bd">
+            <label class="checkbox-inline" id="mixtape-bd-label">
+              <input type="checkbox" role="switch" id="mixtape-bd-player" aria-describedby="mixtape-bd-help mixtape-bd-reason" />
+              <span>This disc plays in a Blu-ray player</span>
+            </label>
+            <p class="hint" id="mixtape-bd-help">One film becomes a Blu-ray movie, and the picture goes on the rest of the disc. BD-R works best, and not every player accepts the disc.</p>
+            <div class="mixtape-warn-banner hidden" id="mixtape-bd-reason" role="status"></div>
+            <p class="hint mixtape-bd-looking" id="mixtape-bd-looking" role="status"></p>
+            <div class="mixtape-dvd-options hidden" id="mixtape-bd-options" role="group" aria-label="Film on the Blu-ray disc">
+              <p class="mixtape-cd-summary" id="mixtape-bd-summary" role="status"></p>
+              <p class="hint" id="mixtape-bd-details"></p>
+              <div class="mixtape-warn-banner hidden" id="mixtape-bd-warnings" role="status"></div>
+              <p class="hint">Not tried on a real Blu-ray player yet. Burning needs a blank BD-R.</p>
             </div>
           </div>
 

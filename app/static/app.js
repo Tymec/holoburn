@@ -17448,6 +17448,120 @@ function toggleOpticalTurntable() {
   Object.assign(mixtapeState, { dvd_player: false, tv: "pal", aspect: "16:9", keep_originals: true, dvd_problem: null });
   Object.assign(mixtapeState, { cd_player: false, cd_problem: null, cd_note: "", audio_cd: null });
   Object.assign(mixtapeState, { middle_mm: null, hidden: false, share: 0.25, hidden_problem: null });
+  Object.assign(mixtapeState, { bd_player: false, bd_problem: null, bd_note: "", bd_movie: null });
+
+  // The first look at a big film reads the whole file, so an answer can take minutes. Requests that can start it go
+  // through askFilm; answers of older requests are dropped (applyMixtapePayload), so a late one can't undo a newer one.
+  let mixtapeSent = 0, mixtapeApplied = 0, mixtapeLoaded = false;
+  let bdAsking = 0, bdTurningOn = false, bdSlow = false;
+  const BD_LOOKING_TEXT = "Looking at the film… A big film can take a few minutes.";
+  async function askFilm(url, opts, wanted = false, get = fetch) {
+    const seq = ++mixtapeSent;
+    if (!wanted && !mixtapeState.bd_player) return Object.assign(await get(url, opts), { seq });
+    bdAsking++;
+    bdTurningOn = bdTurningOn || wanted;
+    setTimeout(() => {
+      if (!bdAsking) return;
+      bdSlow = true;
+      renderMixtapeBd();
+    }, 300);
+    let r;
+    try {
+      r = await get(url, opts);
+      return Object.assign(r, { seq });
+    } finally {
+      if (!--bdAsking) bdSlow = bdTurningOn = false;
+      if (!r?.ok) renderMixtapeBd(); // a good answer redraws when it is applied
+    }
+  }
+
+  const bdDisc = () => isBdrPresetId($("#mixtape-preset-select")?.value || "");
+  const filmLength = (s) => {
+    const min = Math.max(1, Math.round(s / 60));
+    return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+  };
+  // The server's text for the two that exclude each other (BD_PLAYER_HIDDEN).
+  const BD_HIDDEN_TEXT = "A disc that plays in a Blu-ray player cannot run the picture through the files. Turn one of the two off.";
+  const BD_ZONE_TEXT = "A film for a Blu-ray player goes in one ring: choose the outer or the inner ring.";
+
+  // Why the server would refuse to generate this form's disc with the Blu-ray player option on (null when it would not).
+  function bdMixtapeConflict(bar) {
+    if (!mixtapeState.bd_player || !(mixtapeState.enabled || mixtapeState.files.length)) return null;
+    const preset = bar.closest("form")?.querySelector('[name="preset"]')?.value || activePresetId();
+    const off = "Turn off This disc plays in a Blu-ray player in Mixtape";
+    if (!isBdrPresetId(preset)) return `A disc that plays in a Blu-ray player needs a 25 GB Blu-ray preset. ${off}, or pick a Blu-ray preset.`;
+    // Only the server's answer for a Blu-ray preset counts here: the Mixtape tab's own preset may be a DVD.
+    if (!bdDisc()) return null;
+    return mixtapeState.bd_problem || mixtapeState.bd_movie?.error || null;
+  }
+
+  // What the film is on the disc, as the lines under the switch. Room is only about right until the film is converted.
+  function bdFilmText(film) {
+    const summary = [film.name, film.duration_s ? filmLength(film.duration_s) : ""].filter(Boolean).join(" · ");
+    const lines = [];
+    if (film.estimated_bytes) lines.push(`Estimated size ${aboutMb(film.estimated_bytes)}, room on the disc ${aboutMb(film.room_bytes)}.`);
+    if (film.movie) {
+      const free = film.picture?.[0];
+      lines.push(`The film goes in the ${film.zone} ring, from ${Number(film.movie.r0_mm).toFixed(1)} to ${Number(film.movie.r1_mm).toFixed(1)} mm.`
+        + (free ? ` The picture goes from ${Number(free.r0_mm).toFixed(1)} to ${Number(free.r1_mm).toFixed(1)} mm.` : ""));
+    }
+    const converting = !film.name || film.error ? []
+      : film.converts
+        ? [`The film has to be converted, which can take hours for a long film. You can cancel it.`, ...film.reasons]
+        : [];
+    if (film.name && !film.error && !film.converts) lines.push("The film is copied as it is, without converting.");
+    return { summary, details: lines.join(" "), warnings: film.error ? film.error : [...converting, ...(film.notes || [])].join(" ") };
+  }
+
+  function renderMixtapeBd() {
+    const on = mixtapeState.bd_player;
+    const looking = bdSlow && (on || bdTurningOn);
+    const problem = mixtapeState.bd_problem || (!on && mixtapeState.hidden ? BD_HIDDEN_TEXT : null);
+    $("#mixtape-bd")?.classList.toggle("hidden", !on && !looking && !bdDisc());
+    const toggle = $("#mixtape-bd-player");
+    if (toggle) {
+      toggle.checked = on || (looking && bdTurningOn);
+      // Not `disabled`, as for the DVD switch.
+      if (problem && !on) toggle.setAttribute("aria-disabled", "true");
+      else toggle.removeAttribute("aria-disabled");
+    }
+    const reason = $("#mixtape-bd-reason");
+    if (reason) {
+      reason.textContent = !problem ? "" : on
+        ? `${problem} Generating with this Mixtape will be refused. Turn this off, or pick a Blu-ray preset.`
+        : problem;
+      reason.classList.toggle("hidden", !problem);
+      reason.classList.toggle("is-error", on);
+    }
+    if ($("#mixtape-bd-looking")) $("#mixtape-bd-looking").textContent = looking ? BD_LOOKING_TEXT : "";
+    const film = on && !looking ? mixtapeState.bd_movie : null;
+    $("#mixtape-bd-options")?.classList.toggle("hidden", !film);
+    if (film) {
+      const text = bdFilmText(film);
+      $("#mixtape-bd-summary").textContent = text.summary;
+      $("#mixtape-bd-details").textContent = text.details;
+      const warns = $("#mixtape-bd-warnings");
+      warns.textContent = text.warnings;
+      warns.classList.toggle("hidden", !text.warnings);
+      warns.classList.toggle("is-error", !!film.error);
+    }
+
+    // What has no effect on a disc with one film. renderMixtapeCd has set the same controls for its own option.
+    $("#mixtape-bd-unused")?.classList.toggle("hidden", !on);
+    $("#mixtape-bd-ring")?.classList.toggle("hidden", !on);
+    if (!on) return;
+    for (const sel of ["#mixtape-include-guide", "#mixtape-include-playlist", "#mixtape-upload-folder"]) {
+      if ($(sel)) $(sel).disabled = true;
+    }
+    for (const sel of [".mixtape-limits", "#mixtape-ring-room", ".mixtape-tree-box", "#tree-add", "#mixtape-kpi-playtime-box", "#mixtape-player-note"]) {
+      $(sel)?.classList.add("hidden");
+    }
+    for (const [sel, text] of [["#mixtape-kpi-data-title", "Movie Ring"], ["#mixtape-kpi-files-title", "Films"]]) {
+      if ($(sel)) $(sel).textContent = text;
+    }
+    const uses = $("#mixtape-enabled-toggle-uses");
+    if (uses) uses.textContent = "Every Blu-ray build includes the film.";
+  }
 
   // "12 songs, 48 min"
   const cdAlbumText = (songs, minutes) => `${songs} song${songs === 1 ? "" : "s"}, ${minutes ? Math.max(1, Math.round(minutes)) : 0} min`;
@@ -17558,7 +17672,7 @@ function toggleOpticalTurntable() {
   window.mixtapeSpace = (form) => {
     const lay = filesLayout(form);
     const bands = lay && !lay.hidden ? mixtapeBands(lay) : [];
-    return bands.length ? freeSpace(bands, Number(lay.r_outer_mm) || 58, !!mixtapeState.dvd_player) : null;
+    return bands.length ? freeSpace(bands, Number(lay.r_outer_mm) || 58, !!(mixtapeState.dvd_player || mixtapeState.bd_player)) : null;
   };
 
   // The most MB each ring can hold without touching a picture that reaches from near to far (mirrors ring_room).
@@ -17589,7 +17703,7 @@ function toggleOpticalTurntable() {
       }
     } catch (_) {}
     // The limits below are those of the outer and inner rings; files inside the picture do not cut it off.
-    if (mixtapeState.cd_player || !reach || !lay?.total_sectors || lay.hidden || lay.zone === "middle") return "";
+    if (mixtapeState.cd_player || mixtapeState.bd_player || !reach || !lay?.total_sectors || lay.hidden || lay.zone === "middle") return "";
     const room = mixtapeRingRoom(lay, reach.near, reach.far);
     const name = { hologram: "Hologram", tilt: "Tilt", zoetrope: "Zoetrope" }[tab];
     return `Without touching the picture on the ${name} tab: the outer ring holds up to ${room.outer_mb} MB, the inner ring up to ${room.inner_mb} MB.`;
@@ -17603,7 +17717,7 @@ function toggleOpticalTurntable() {
       asked = getHoloFormVals();
       fitted = holoFit(asked);
       if (asked.mode === "test-patches") {
-        return { note: "", conflict: !fitted.failed ? "" : `The test patches have a fixed size and need the space the files take. ${mixtapeState.cd_player ? "Remove songs." : "Remove Mixtape files, or switch the data ring zone."}` };
+        return { note: "", conflict: !fitted.failed ? "" : `The test patches have a fixed size and need the space the files take. ${mixtapeState.cd_player ? "Remove songs." : mixtapeState.bd_player ? "Use a smaller film." : "Remove Mixtape files, or switch the data ring zone."}` };
       }
       middle = holoReach(asked, holoPicAspect(asked)).near <= 0;
     } else if (key === "form-tilt") {
@@ -17625,7 +17739,7 @@ function toggleOpticalTurntable() {
     const { lo, hi } = fitted.space;
     return {
       note: "",
-      conflict: `Too little room is left for this picture: only ${Math.max(lo, RING_INNER_MM).toFixed(1)}–${hi.toFixed(1)} mm is free. ${mixtapeState.cd_player ? "Remove songs." : "Remove Mixtape files, or put them in another data ring."}`,
+      conflict: `Too little room is left for this picture: only ${Math.max(lo, RING_INNER_MM).toFixed(1)}–${hi.toFixed(1)} mm is free. ${mixtapeState.cd_player ? "Remove songs." : mixtapeState.bd_player ? "Use a shorter film or a smaller file, or put it in the other data ring." : "Remove Mixtape files, or put them in another data ring."}`,
     };
   }
 
@@ -17639,7 +17753,7 @@ function toggleOpticalTurntable() {
 
   window.mixtapeBandText = () => {
     const bands = hasActiveMixtapeData() && mixtapeState.layout ? mixtapeBands(mixtapeState.layout) : [];
-    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : mixtapeState.layout.hidden ? "Files inside the picture" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
+    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : mixtapeState.bd_player ? "Blu-ray movie" : mixtapeState.layout.hidden ? "Files inside the picture" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
   };
 
   // What files in a share `f` of the turns do to the picture on screen, as one grey veil (docs/specs/hidden-mixtape.md,
@@ -17729,7 +17843,7 @@ function toggleOpticalTurntable() {
         // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
         const midR = (r0 + r1) * 0.5;
         const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
-        const tag = `${mixtapeState.cd_player ? "MUSIC" : lay.hidden ? "FILES" : "DATA"} ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
+        const tag = `${mixtapeState.cd_player ? "MUSIC" : mixtapeState.bd_player ? "MOVIE" : lay.hidden ? "FILES" : "DATA"} ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
         ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -17746,7 +17860,8 @@ function toggleOpticalTurntable() {
       ctx.restore();
     }
 
-    return !opts.failed ? null : mixtapeState.cd_player ? "⚠ Too little room beside the songs: they are left out" : "⚠ Too little room beside the Mixtape files: they are left out";
+    return !opts.failed ? null : mixtapeState.cd_player ? "⚠ Too little room beside the songs: they are left out"
+      : mixtapeState.bd_player ? "⚠ Too little room beside the film: it is left out" : "⚠ Too little room beside the Mixtape files: they are left out";
   };
 
   function drawMixtapeDiscCanvas() {
@@ -17952,7 +18067,7 @@ function toggleOpticalTurntable() {
     // Data ring callout pill(s) at 6 o'clock
     ctx.font = fontXs;
     const pills = hasBand
-      ? bands.map((band) => ({ ...band, text: `${mixtapeState.cd_player ? "MUSIC" : lay.hidden ? "FILES" : "DATA"} (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
+      ? bands.map((band) => ({ ...band, text: `${mixtapeState.cd_player ? "MUSIC" : mixtapeState.bd_player ? "MOVIE" : lay.hidden ? "FILES" : "DATA"} (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
       : [{ zone: lay.zone === "inner" ? "inner" : "outer", r0: 0, r1: 0, text: `NO DATA FILES (${String(lay.zone).toUpperCase()} READY)` }];
     for (const pill of pills) {
       const tw = ctx.measureText(pill.text).width + 16 * dpr;
@@ -18104,14 +18219,14 @@ function toggleOpticalTurntable() {
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
       const fit = pictureFit(key);
       // Files the ring limits refuse block every generator, like the server does.
-      const cd = mixtapeState.cd_player;
-      const conflict = dvdMixtapeConflict(bar) || cdMixtapeConflict(bar) || (lay && !lay.fits && !(lay.hidden && lay.limit_error) ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
+      const cd = mixtapeState.cd_player, bd = mixtapeState.bd_player;
+      const conflict = dvdMixtapeConflict(bar) || cdMixtapeConflict(bar) || bdMixtapeConflict(bar) || (lay && !lay.fits && !(lay.hidden && lay.limit_error) ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
       const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
-      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && !cd && effN > 0 && (mixtapeState.hidden || mixtapeState.zone !== "inner"));
+      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && !cd && effN > 0 && (mixtapeState.hidden || bd || mixtapeState.zone !== "inner"));
       bar.classList.toggle("is-blocked", !!conflict);
       const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (qchk) qchk.disabled = !!conflict;
-      bar.classList.toggle("is-active", on && (n > 0 || (!cd && mixtapeState.include_guide)));
+      bar.classList.toggle("is-active", on && (n > 0 || (!cd && !bd && mixtapeState.include_guide)));
       const hid = bar.querySelector("[data-mixtape-enabled-input]");
       if (hid) hid.value = on ? "true" : "false";
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
@@ -18120,18 +18235,21 @@ function toggleOpticalTurntable() {
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
         const dropped = conflict && mixtapeGenEnabled[key] && effN > 0;
-        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no ${cd ? "music tracks" : "Mixtape files"}. ${conflict}`;
+        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no ${cd ? "music tracks" : bd ? "Blu-ray movie" : "Mixtape files"}. ${conflict}`;
         if (conflict) {
           sum.textContent = mixtapeDropped[key] || conflict;
           sum.title = sum.textContent;
         } else if (!on) {
           sum.removeAttribute("title");
           sum.textContent = n > 0
-            ? `Off (${n} ${cd ? "song" : "file"}${n === 1 ? "" : "s"} staged · toggle on to embed)`
-            : cd ? "Off · Add songs in Mixtape" : "Off · Add playable Audio, Video, Images or 3D files";
+            ? `Off (${n} ${cd ? "song" : bd ? "film" : "file"}${n === 1 ? "" : "s"} staged · toggle on to embed)`
+            : cd ? "Off · Add songs in Mixtape" : bd ? "Off · Add a film in Mixtape" : "Off · Add playable Audio, Video, Images or 3D files";
         } else if (cd && lay && mixtapeState.audio_cd) {
           const a = mixtapeState.audio_cd;
           sum.textContent = `Active · Audio CD, ${cdAlbumText(a.track_count, a.minutes)} · picture from ${Number(lay.holo_band_mm[0]).toFixed(1)} mm`;
+        } else if (bd && lay && mixtapeState.bd_movie) {
+          const rings = mixtapeBands(lay).map((b) => `${ringWord(b.zone)} ${b.r0}–${b.r1} mm`).join(" + ");
+          sum.textContent = `Active · Blu-ray movie, ${mixtapeState.bd_movie.name} (${aboutMb(mixtapeState.bd_movie.estimated_bytes)})${rings ? ` · ${rings}` : ""}`;
         } else if (lay) {
           const rings = mixtapeBands(lay).map((b) => `${ringWord(b.zone)} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
           const where = lay.hidden ? `Inside the picture: ${rings}` : rings;
@@ -18270,7 +18388,7 @@ function toggleOpticalTurntable() {
   // Where a middle ring starts, and the start radii the staged files allow.
   function renderMixtapeMiddle() {
     const lay = mixtapeState.layout;
-    const shown = mixtapeState.zone === "middle" && !mixtapeState.cd_player;
+    const shown = mixtapeState.zone === "middle" && !mixtapeState.cd_player && !mixtapeState.bd_player;
     $("#mixtape-middle")?.classList.toggle("hidden", !shown);
     const inp = $("#mixtape-middle-mm");
     if (inp && document.activeElement !== inp) inp.value = mixtapeState.middle_mm || "";
@@ -18295,7 +18413,7 @@ function toggleOpticalTurntable() {
 
     const statusBadge = $("#mixtape-status-badge");
     if (statusBadge) {
-      const count = mixtapeState.audio_cd?.track_count, noun = count == null ? "file" : "song", n = count ?? mixtapeState.files.length;
+      const count = mixtapeState.audio_cd?.track_count, noun = count != null ? "song" : mixtapeState.bd_player ? "film" : "file", n = count ?? mixtapeState.files.length;
       statusBadge.textContent = mixtapeState.enabled
         ? `Active · ${n} ${noun}${n === 1 ? "" : "s"}`
         : mixtapeState.files.length
@@ -18309,6 +18427,7 @@ function toggleOpticalTurntable() {
     }
     renderMixtapeDvd();
     renderMixtapeCd();
+    renderMixtapeBd();
     renderMixtapeHidden();
     renderMixtapeMiddle();
     const guideChk = $("#mixtape-include-guide");
@@ -18322,6 +18441,7 @@ function toggleOpticalTurntable() {
       btn.setAttribute("aria-checked", isAct ? "true" : "false");
       if (btn.dataset.zone === "both" || btn.dataset.zone === "middle") {
         const why = mixtapeIsCd() ? "A CD holds the files in one ring only."
+          : mixtapeState.bd_player ? BD_ZONE_TEXT
           : btn.dataset.zone === "middle" && mixtapeState.dvd_player ? "A DVD player disc cannot use a middle ring." : "";
         btn.disabled = !!why;
         btn.title = why;
@@ -18372,6 +18492,7 @@ function toggleOpticalTurntable() {
           mixtapeState.files.length
             ? `No files in /${escapeHtml(mixtapeState.filterFolder)}/.`
             : mixtapeState.cd_player ? "No songs yet. Add music, then generate a CD in 2D Art or Zoetrope."
+            : mixtapeState.bd_player ? "No film yet. Add one video, then generate a Blu-ray disc."
               : "No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture."
         }</div>`;
       } else {
@@ -18392,7 +18513,7 @@ function toggleOpticalTurntable() {
               <span class="fn" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
               ${f.source_type === "library" ? `<span class="mixtape-src-tag">Library</span>` : ""}
             </div>
-            <select class="mixtape-file-folder-sel" data-move-file="${escapeHtml(f.id)}" aria-label="Folder for ${escapeHtml(f.name)}"${mixtapeState.cd_player ? " disabled" : ""}>
+            <select class="mixtape-file-folder-sel" data-move-file="${escapeHtml(f.id)}" aria-label="Folder for ${escapeHtml(f.name)}"${mixtapeState.cd_player || mixtapeState.bd_player ? " disabled" : ""}>
               ${folders.map((fld) => `<option value="${fld}"${f.folder === fld ? " selected" : ""}>/${fld}</option>`).join("")}
             </select>
             <span class="mixtape-file-size">${fmtBytes(f.size_bytes || 0)}</span>
@@ -18418,7 +18539,7 @@ function toggleOpticalTurntable() {
         });
         listEl.querySelectorAll("[data-del-file]").forEach((btn) => {
           btn.addEventListener("click", async () => {
-            const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(btn.dataset.delFile)}?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
+            const r = await askFilm(`/api/mixtape/staging/file/${encodeURIComponent(btn.dataset.delFile)}?preset=${encodeURIComponent(activePresetId())}`, { method: "DELETE" });
             if (r.ok) applyMixtapePayload(await r.json());
             else await mixtapeFileFailed(r);
           });
@@ -18430,6 +18551,8 @@ function toggleOpticalTurntable() {
     if (next) {
       next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "These songs go on the next CD you generate in 2D Art or Zoetrope."
         : mixtapeState.cd_player ? "Not on any disc yet. Turn on Add these files to new discs, then Generate a CD in 2D Art or Zoetrope."
+        : mixtapeState.bd_player && mixtapeState.enabled ? "This film goes on the next Blu-ray disc you generate."
+        : mixtapeState.bd_player ? "Not on any disc yet. Turn on Add these files to new discs, then generate a Blu-ray disc. Or add the film to a finished ISO under Add to an Existing ISO."
         : mixtapeState.enabled ? "These files go on the next disc you generate."
         : "Not on any disc yet. Turn on Add these files to new discs, then Generate on a disc tab (3D Hologram, Tilt, 2D Art or Zoetrope). Or add them to a finished ISO under Add to an Existing ISO.";
       next.classList.toggle("hidden", !mixtapeState.files.length);
@@ -18446,14 +18569,16 @@ function toggleOpticalTurntable() {
       if (holoSeg) holoSeg.style.width = `${holoPct}%`;
       if ($("#mixtape-cap-data-label")) {
         const bytes = lay.dvd_video ? lay.effective_data_bytes : lay.data_bytes;
-        $("#mixtape-cap-data-label").textContent = mixtapeState.audio_cd
+        $("#mixtape-cap-data-label").textContent = mixtapeState.bd_movie
+          ? `Movie: ${aboutMb(mixtapeState.bd_movie.estimated_bytes)} (${dataPct.toFixed(1)}%)`
+          : mixtapeState.audio_cd
           ? `Music: ${Math.round(mixtapeState.audio_cd.minutes)} min (${dataPct.toFixed(1)}%)`
           : `Data: ${fmtBytes(bytes || 0)} (${dataPct.toFixed(1)}%)`;
       }
       if ($("#mixtape-cap-holo-label")) {
         $("#mixtape-cap-holo-label").textContent = `${mixtapeIsCd() ? "Picture" : "Hologram"}: ${fmtBytes(lay.free_hologram_bytes || 0)} (${holoPct.toFixed(1)}%)`;
       }
-      if ($("#mixtape-kpi-size")) $("#mixtape-kpi-size").textContent = fmtBytes(lay.data_bytes || 0);
+      if ($("#mixtape-kpi-size")) $("#mixtape-kpi-size").textContent = mixtapeState.bd_movie ? aboutMb(mixtapeState.bd_movie.estimated_bytes) : fmtBytes(lay.data_bytes || 0);
       if ($("#mixtape-kpi-data-mm")) {
         $("#mixtape-kpi-data-mm").textContent = (mixtapeState.files.length || mixtapeState.include_guide)
           ? mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm`
@@ -18472,15 +18597,16 @@ function toggleOpticalTurntable() {
         $("#mixtape-kpi-playtime").textContent = pt.mp3_128_hours !== undefined ? `about ${fmtH(pt.mp3_128_hours)} of MP3 (128k)` : "—";
       }
       if ($("#mixtape-kpi-files")) {
-        $("#mixtape-kpi-files").textContent = mixtapeState.audio_cd ? `${mixtapeState.audio_cd.track_count}` : `${lay.file_count}${lay.include_guide ? " +1" : ""}`;
+        $("#mixtape-kpi-files").textContent = mixtapeState.audio_cd ? `${mixtapeState.audio_cd.track_count}` : `${mixtapeState.bd_movie ? mixtapeState.files.length : lay.file_count}${lay.include_guide && !mixtapeState.bd_player ? " +1" : ""}`;
       }
 
       const fitBadge = $("#mixtape-fit-badge");
       const warnEl = $("#mixtape-warn-banner");
-      if (mixtapeState.audio_cd?.error) {
+      const playerError = mixtapeState.audio_cd?.error || mixtapeState.bd_movie?.error;
+      if (playerError) {
         if (fitBadge) fitBadge.textContent = "Does Not Fit";
         if (warnEl) {
-          warnEl.textContent = mixtapeState.audio_cd.error;
+          warnEl.textContent = playerError;
           warnEl.className = "mixtape-warn-banner is-error";
         }
       } else if (!lay.fits && !(lay.hidden && lay.limit_error)) { // hidden files say themselves why they do not fit
@@ -18536,7 +18662,18 @@ function toggleOpticalTurntable() {
     const sel = $("#mixtape-target-iso");
     return sel?.selectedOptions?.[0]?.dataset.media === "cd";
   }
-  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize, hidden = false) {
+  function mixtapeFilmDialog(film, inPlace, zone, bandText, isoSize) {
+    return {
+      title: inPlace ? "Add the Film to This ISO?" : "Create a Copy With the Film?",
+      alertHtml: `Put <strong>${escapeHtml(film.name)}</strong> as a Blu-ray movie in the <strong>${zone} ring</strong>${bandText ? ` (${bandText})` : ""} ${inPlace ? "of the selected ISO" : `of a copy of the selected ISO${isoSize ? ` (${isoSize})` : ""}`}?`,
+      details: `${film.converts ? "The film has to be converted first, which can take hours for a long film. You can cancel it." : "The film is copied as it is."} ${inPlace
+        ? "HoloBurn works on a temporary copy and replaces the ISO only when the copy is finished and checked. If anything fails or you cancel, the ISO stays as it was."
+        : "The original ISO stays unchanged."}`,
+      okText: inPlace ? "Update ISO" : "Create Copy",
+    };
+  }
+  function mixtapeApplyDialog(cd, inPlace, count, zone, bandText, isoSize, hidden = false, film = null) {
+    if (film) return mixtapeFilmDialog(film, inPlace, zone, bandText, isoSize);
     const rings = zone === "both" ? "both rings" : `${zone} ring`;
     if (cd) {
       return {
@@ -18588,11 +18725,16 @@ function toggleOpticalTurntable() {
       : null;
     if (itemId && !res) {
       if (btn) btn.disabled = true; // until the answer for this choice is in
+      if (mixtapeState.bd_player && out) {
+        out.textContent = "Looking at the film…";
+        out.className = "mixtape-warn-banner";
+      }
       const q = new URLSearchParams({
         check: "true", zone: mixtapeState.zone, include_guide: mixtapeState.include_guide ? "true" : "false",
         outer_max_mb: mixtapeState.outer_max_mb, inner_max_mb: mixtapeState.inner_max_mb,
         hidden: mixtapeState.hidden ? "true" : "false", share: mixtapeState.share, middle_mm: mixtapeState.middle_mm || 0,
       });
+      if (mixtapeState.bd_player) q.set("bd_player", "true");
       try {
         const r = await fetch(`/api/outputs/${encodeURIComponent(itemId)}/mixtape?${q}`);
         if (r.ok) res = (await r.json()).apply || null;
@@ -18602,8 +18744,10 @@ function toggleOpticalTurntable() {
     mixtapeApplyInfo = res;
     if (btn) btn.disabled = !itemId || !!res?.reason;
     if (out) {
-      const room = res?.room && mixtapeState.zone !== "middle" ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
-      const text = itemId || res ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
+      const film = res?.bd_movie
+        ? `${res.bd_movie.name}: ${aboutMb(res.bd_movie.estimated_bytes)}. ${res.bd_movie.converts ? "It has to be converted, which can take hours." : "It is copied as it is."} ${res.bd_note}` : "";
+      const room = res?.room && !res.bd_movie && mixtapeState.zone !== "middle" ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
+      const text = itemId || res ? [res?.reason || res?.note, film, room].filter(Boolean).join(" ") : "Pick an ISO first.";
       out.textContent = text;
       out.className = itemId ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
       out.classList.toggle("hidden", !text);
@@ -18611,8 +18755,10 @@ function toggleOpticalTurntable() {
   }
 
   // Returns true when this was the first file and it turned "Add these files to new discs" on (the server does that).
-  function applyMixtapePayload(data) {
-    if (!data) return false;
+  function applyMixtapePayload(data, seq) {
+    if (!data || seq < mixtapeApplied) return false; // a newer answer is already shown
+    mixtapeApplied = seq ?? mixtapeSent;
+    mixtapeLoaded = true;
     const turnedOn = !mixtapeState.enabled && !mixtapeState.files.length && !!data.enabled && !!data.files?.length;
     mixtapeState.enabled = !!data.enabled;
     mixtapeState.volume_label = data.volume_label || "HOLOBURN_MIXTAPE";
@@ -18635,6 +18781,10 @@ function toggleOpticalTurntable() {
     mixtapeState.cd_problem = data.cd_problem || null;
     mixtapeState.cd_note = data.cd_note || "";
     mixtapeState.audio_cd = data.audio_cd || null;
+    mixtapeState.bd_player = !!data.bd_player;
+    mixtapeState.bd_problem = data.bd_problem || null;
+    mixtapeState.bd_note = data.bd_note || "";
+    mixtapeState.bd_movie = data.bd_movie || null;
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
     return turnedOn;
@@ -18650,9 +18800,10 @@ function toggleOpticalTurntable() {
   async function loadMixtapeStaging(presetOverride) {
     const preset = presetOverride || activePresetId();
     try {
-      const r = await fetch(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`);
+      // On the first load the option is not known yet: a Blu-ray disc may have it on.
+      const r = await askFilm(`/api/mixtape/staging?preset=${encodeURIComponent(preset)}`, undefined, !mixtapeLoaded && isBdrPresetId(preset));
       listFailed("#mixtape-file-list", "the Mixtape files", !r.ok);
-      if (r.ok) return applyMixtapePayload(await r.json());
+      if (r.ok) return applyMixtapePayload(await r.json(), r.seq);
     } catch (_) { listFailed("#mixtape-file-list", "the Mixtape files"); }
     return false;
   }
@@ -18671,12 +18822,13 @@ function toggleOpticalTurntable() {
     if (patch.include_playlist !== undefined) fd.append("include_playlist", patch.include_playlist ? "true" : "false");
     if (patch.dvd_player !== undefined) fd.append("dvd_player", patch.dvd_player ? "true" : "false");
     if (patch.cd_player !== undefined) fd.append("cd_player", patch.cd_player ? "true" : "false");
+    if (patch.bd_player !== undefined) fd.append("bd_player", patch.bd_player ? "true" : "false");
     if (patch.tv !== undefined) fd.append("tv", patch.tv);
     if (patch.aspect !== undefined) fd.append("aspect", patch.aspect);
     if (patch.keep_originals !== undefined) fd.append("keep_originals", patch.keep_originals ? "true" : "false");
     fd.append("preset", activePresetId());
-    const r = await fetch("/api/mixtape/staging/config", { method: "POST", body: fd });
-    if (r.ok) return applyMixtapePayload(await r.json());
+    const r = await askFilm("/api/mixtape/staging/config", { method: "POST", body: fd }, !!patch.bd_player);
+    if (r.ok) return applyMixtapePayload(await r.json(), r.seq);
     const err = await r.json().catch(() => ({}));
     toast(typeof err.detail === "string" ? err.detail : "Could not save the Mixtape settings.", "error");
     renderMixtapeUI(); // put the controls back to what is saved
@@ -18711,7 +18863,7 @@ function toggleOpticalTurntable() {
     fd.append("library_item_id", lid);
     fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
     fd.append("preset", activePresetId());
-    const r = await send("/api/mixtape/staging/from-library", { method: "POST", body: fd });
+    const r = await askFilm("/api/mixtape/staging/from-library", { method: "POST", body: fd }, false, send);
     if (!r.ok) {
       await showFailed(r, "Could not add the file to Mixtape.");
       return;
@@ -18750,7 +18902,7 @@ function toggleOpticalTurntable() {
       for (const f of arr) fd.append("files", f);
       fd.append("folder", $("#mixtape-upload-folder")?.value || "auto");
       fd.append("preset", activePresetId());
-      const r = await fetch("/api/mixtape/staging/upload", { method: "POST", body: fd });
+      const r = await askFilm("/api/mixtape/staging/upload", { method: "POST", body: fd });
       if (!r.ok) {
         const err = await r.json().catch(() => ({}));
         throw new Error(err.detail || `Upload failed (${r.status})`);
@@ -18938,6 +19090,10 @@ function toggleOpticalTurntable() {
     if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
   });
   $("#mixtape-cd-player")?.addEventListener("change", (e) => saveMixtapeConfig({ cd_player: e.target.checked }));
+  $("#mixtape-bd-player")?.addEventListener("click", (e) => {
+    if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
+  });
+  $("#mixtape-bd-player")?.addEventListener("change", (e) => saveMixtapeConfig({ bd_player: e.target.checked }));
   $("#mixtape-dvd-tv")?.addEventListener("change", (e) => saveMixtapeConfig({ tv: e.target.value }));
   $("#mixtape-dvd-aspect")?.addEventListener("change", (e) => saveMixtapeConfig({ aspect: e.target.value }));
   $("#mixtape-dvd-keep")?.addEventListener("change", (e) => saveMixtapeConfig({ keep_originals: e.target.checked }));
@@ -19407,7 +19563,7 @@ function toggleOpticalTurntable() {
     const info = mixtapeApplyInfo;
     const dlg = mixtapeApplyDialog(
       mixtapeTargetIsCd(), inPlace, mixtapeState.files.length + (mixtapeState.include_guide ? 1 : 0), mixtapeState.zone,
-      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "", mixtapeState.hidden,
+      mixtapeBandText(mixtapeBands(info)), info?.iso_bytes ? fmtBytes(info.iso_bytes) : "", mixtapeState.hidden, info?.bd_movie,
     );
     if (mixtapeState.dvd_player) dlg.details += " Audio and video are also converted for DVD players. That takes time, and you can cancel it.";
     const ok = await confirmDialog({ ...dlg, danger: false });
@@ -19423,6 +19579,7 @@ function toggleOpticalTurntable() {
     fd.append("hidden", mixtapeState.hidden ? "true" : "false");
     fd.append("share", mixtapeState.share);
     fd.append("middle_mm", mixtapeState.middle_mm || 0);
+    if (mixtapeState.bd_player) fd.append("bd_player", "true");
     const r = await send(`/api/outputs/${encodeURIComponent(itemId)}/apply-mixtape`, { method: "POST", body: fd });
     if (!r.ok) {
       await showFailed(r, mixtapeTargetIsCd() ? "Could not rebuild the ISO." : "Could not add the files to the ISO.");

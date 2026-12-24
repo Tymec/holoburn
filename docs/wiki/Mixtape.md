@@ -133,10 +133,10 @@ The option **This disc plays in a CD player** turns the Mixtape's songs into the
 
 **Not tried on a real Blu-ray player yet, and the disc may not play in every player.** Burn a test disc and try it in your player before you rely on it, or give it to someone. Use a BD-R: many players do not play a BD-RE.
 
-The setting `bd_player` puts one film on a 25 GB Blu-ray disc as a Blu-ray movie, and the picture on the rest of the disc. It is not on the Mixtape tab yet. An assistant can set it with the `mixtape` tool (`action=config`, `bd_player=true`), and the API with `POST /api/mixtape/staging/config`.
+**This disc plays in a Blu-ray player** puts one film on a 25 GB Blu-ray disc as a Blu-ray movie, and the picture on the rest of the disc. An assistant can set it with the `mixtape` tool (`action=config`, `bd_player=true`), and the API with `POST /api/mixtape/staging/config`.
 
-1. Pick a 25 GB Blu-ray preset and add one film.
-2. Set `bd_player`. The answer shows the film's estimated size, whether it has to be converted, and where the picture can go.
+1. On the **Mixtape** tab, pick a 25 GB Blu-ray preset and add one film. Choose the outer or the inner ring.
+2. Turn on **This disc plays in a Blu-ray player**. The screen shows the film's length and estimated size, whether it has to be converted, and where the ring goes. After you add a big film, this can take a few minutes, because HoloBurn reads the whole file first.
 3. Make the disc with any generator, then burn it on **ISOs & Burn**.
 
 - Only one film can be on the disc: no second film, no other files, no folders, no viewing guide and no playlist. The film goes in the outer or the inner ring, not in both and not in the middle. The picture cannot run through a film either. The size limits have no effect.
