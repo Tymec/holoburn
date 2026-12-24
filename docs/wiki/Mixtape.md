@@ -62,6 +62,21 @@ This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc (s
 
 The songs are numbered in album order: by the track numbers in the files, else by file name. Folders such as `CD1` and `CD2` follow each other. The cover is the picture named `cover`, `folder` or `front`, else the first picture in the folder, else the one inside the first song. If the Mixtape was empty and still has its standard volume label, it gets the album's name.
 
+## Add a folder as it is
+
+**Add a folder as it is** puts a whole folder on the disc without changing it: a PC game, a program or a backup. Every file keeps its name and its place, so a game that runs from any folder can usually run from the disc too.
+
+1. Drop the folder on the card, or press **Choose Folder**. Dropping it on the box for files at the top works too.
+2. The list shows it as one line with the number of files and the size. The cross removes the whole folder.
+
+Good to know:
+
+- If you cancel or the upload fails, nothing is added.
+- An empty folder is left out, and so are `.DS_Store`, `Thumbs.db` and `desktop.ini`.
+- If the disc can't hold a name (it is too long, or two names differ only in capitals), HoloBurn changes it and shows a warning with the old and the new name. A game that looks for the old name may not start.
+- A game that saves into its own folder can't do that on a disc. Copy the folder to the computer first.
+- A disc with **Also play in a DVD player** can't hold a folder like this.
+
 ## Play it in a DVD player
 
 **Not tested on a real DVD player yet.** The disc image is checked by software only. Burn a test disc and try it in your player before you rely on it, or give it to someone.

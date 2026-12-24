@@ -34,6 +34,9 @@ class DvdVideoError(ValueError):
     """The DVD-Video part cannot be built from these files."""
 
 
+TREE_REFUSED = "A disc for DVD players cannot hold a folder tree. Turn DVD player off, or remove the folder from the Mixtape."
+
+
 Cancel = Optional[Callable[[], bool]]
 
 # frame size, frame rate, the same as (num, den), frames in a GOP, ffmpeg -target
@@ -596,6 +599,8 @@ def build_dvd_plan(
         raise DvdVideoError("A DVD player disc is for DVD sizes only.")
     if total_sectors < 4 * TAIL_RESERVE:
         raise DvdVideoError("The disc image is too small.")
+    if any(i.path for i in inputs):  # the UDF file system built here holds root folders only
+        raise DvdVideoError(TREE_REFUSED)
     now_dt = now_dt or datetime.now(timezone.utc)
     zone = mixtape.normalize_zone(zone)
     placed, size = video_ts_offsets(video_ts)

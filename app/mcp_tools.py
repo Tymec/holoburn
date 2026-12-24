@@ -193,6 +193,7 @@ PARITY: dict[str, str] = {
     "POST /api/mixtape/staging/album": "excluded: uploads a whole folder from the browser; mixtape add_file adds single files",
     "PATCH /api/mixtape/staging/file/{file_id}": "mixtape",
     "DELETE /api/mixtape/staging/file/{file_id}": "delete",
+    "DELETE /api/mixtape/staging/tree": "excluded: removes an uploaded folder, and an assistant cannot upload a folder",
     "DELETE /api/mixtape/staging": "delete",
     "GET /api/render-worker/config": "excluded: carries the worker token; lookup(status) shows enabled and host only",
     "POST /api/render-worker/config": "excluded: carries the worker token; lookup(status) shows enabled and host only",

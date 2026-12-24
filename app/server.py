@@ -14,6 +14,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -177,6 +178,8 @@ try:
         MixtapeInputFile,
         build_default_guide_text,
         categorize_filename,
+        cd_tree_names,
+        clean_tree_path,
         compute_mixtape_layout,
         normalize_folder,
         sanitize_volume_label,
@@ -321,6 +324,8 @@ except ImportError:
         MixtapeInputFile,
         build_default_guide_text,
         categorize_filename,
+        cd_tree_names,
+        clean_tree_path,
         compute_mixtape_layout,
         normalize_folder,
         sanitize_volume_label,
@@ -7099,20 +7104,29 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         return 0
     count = 0
     names: list[str] = []
-    used: dict[str, set[str]] = {}
+    used: dict[str, set[str]] = {}  # folder from the root -> lower case names taken in it
+    files = spec.get("files") or []
+    places, renamed = cd_tree_names(files, used)  # the tree's folders first, so their names are kept
+    for place in places:
+        if place:
+            (dest / place[0]).mkdir(parents=True, exist_ok=True)
+    spec["renamed"] = renamed
 
     def new_target(folder: str, name: str) -> Path:
         """A path that nothing is at yet: a staged file is a hard link to its original, so writing onto it destroys that."""
+        folder = next((p.name for p in dest.iterdir() if p.name.lower() == folder.lower()), folder)
         d = dest / folder
         d.mkdir(parents=True, exist_ok=True)
-        taken = used.setdefault(folder, {p.name.lower() for p in d.iterdir()})
+        taken = used.setdefault(folder, set())
+        taken.update(p.name.lower() for p in d.iterdir())
         return d / _sanitize_joliet_name(name, used=taken)
 
-    for f in spec.get("files") or []:
+    # Files without a path take their names first, then the tree's, as on a DVD.
+    for f, place in sorted(zip(files, places), key=lambda fp: fp[1] is not None):
         src = Path(f["source_path"])
         if not src.is_file():
             raise HTTPException(status_code=409, detail=_mixtape_missing(f.get("name")))
-        target = new_target(f["folder"], f["name"])
+        target = dest / place[0] / place[1] if place else new_target(f["folder"], f["name"])
         try:
             os.link(src, target)
         except FileExistsError:
@@ -7120,7 +7134,7 @@ def _stage_cd_data_dir(dest: Path, spec: Optional[dict[str, Any]], volume_label:
         except OSError:
             shutil.copy2(src, target)
         count += 1
-        if f["folder"] == "Audio" and mixtape_media.is_mp3(target.name):
+        if not place and f["folder"] == "Audio" and mixtape_media.is_mp3(target.name):
             names.append(target.name)
     tracks = sorted(names, key=album_files.natural_key)
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and "playlist.m3u" not in used.get("Audio", set())
@@ -7158,6 +7172,7 @@ def _cd_mixtape_summary(spec: dict[str, Any], plan: dict[str, Any], files: int) 
     return {
         "volume_label": spec["volume_label"], "zone": spec["zone"], "file_count": files,
         "data_bytes": layout["effective_data_bytes"], "data_band_mm": list(band), "holo_band_mm": [], "verified": False,
+        **({"renamed": spec["renamed"]} if spec.get("renamed") else {}),
     }
 
 
@@ -11950,12 +11965,16 @@ def _dvd_problem(preset: str, iso_sectors: Optional[int] = None) -> Optional[str
     return DVD_PRESET_PROBLEM if sectors > dvd_video.MAX_SECTORS else None
 
 
+def _has_tree(files: list[dict[str, Any]]) -> bool:
+    return any(f.get("path") for f in files)
+
+
 def _mixtape_layout(
     files: list[dict[str, Any]], *, dvd_player: bool, keep_originals: bool, include_guide: bool, **options: Any
 ) -> dict[str, Any]:
     """compute_mixtape_layout, and with `dvd_player` the DVD video at its estimated size: layout["dvd_video"] has
     "estimated_bytes", "files" (how many are converted) and "unreadable" (names ffprobe can't read)."""
-    if not dvd_player:
+    if not dvd_player or _has_tree(files):  # a folder tree has no DVD player disc (dvd_video.TREE_REFUSED)
         return compute_mixtape_layout(files, include_guide=include_guide, **options)
     media: list[tuple[bool, float]] = []
     unreadable: list[str] = []
@@ -12070,6 +12089,14 @@ def _load_mixtape_staging() -> dict[str, Any]:
                 item["size_bytes"] = sz
                 changed = True
             item["folder"] = normalize_folder(item.get("folder"), item.get("name", ""))
+            if "path" in item:
+                try:
+                    path = clean_tree_path(item["path"], str(item.get("name") or ""))
+                except ValueError:  # a hand-edited manifest
+                    path = ""
+                if path != item["path"]:
+                    item["path"] = path
+                    changed = True
             valid_files.append(item)
         doc["files"] = valid_files
         if changed:
@@ -12095,7 +12122,7 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
 
 def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     doc = _load_mixtape_staging()
-    dvd_problem = _dvd_problem(preset)
+    dvd_problem = _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)
     layout = _mixtape_layout(
         doc["files"],
         dvd_player=doc["dvd_player"] and not dvd_problem,
@@ -12400,6 +12427,7 @@ def _prepare_mixtape_splice_spec(
                 "name": str(item.get("name") or p.name),
                 "source_path": str(p),
                 "size_bytes": p.stat().st_size,
+                **({"path": item["path"]} if item.get("path") else {}),
             }
         )
 
@@ -12416,6 +12444,8 @@ def _prepare_mixtape_splice_spec(
         raise HTTPException(status_code=400, detail=BD_SMALL_IMAGE_PROBLEM)
 
     if dvd["dvd_player"]:
+        if _has_tree(snapshot_files):
+            raise HTTPException(status_code=400, detail=dvd_video.TREE_REFUSED)
         if problem := _dvd_problem(preset, iso_sectors):
             raise HTTPException(status_code=400, detail=problem)
         if not any(dvd_video.converts(Path(f["name"])) for f in snapshot_files):
@@ -12558,6 +12588,7 @@ def _splice_mixtape(
             MixtapeInputFile(
                 folder=f["folder"],
                 name=f["name"],
+                path=f.get("path", ""),
                 source_path=sp,
                 size_bytes=sp.stat().st_size,
                 file_id=str(f.get("id") or ""),
@@ -12567,9 +12598,9 @@ def _splice_mixtape(
     # Audio/playlist.m3u: made now, from the MP3s that are really going on the disc (2 or more).
     # By the names the disc will carry: cleaned and numbered like build_iso_filesystem_plan does.
     used: set[str] = set()
-    disc_names = [_sanitize_joliet_name(i.name, used=used) for i in inputs if i.folder == "Audio"]
+    disc_names = [_sanitize_joliet_name(i.name, used=used) for i in inputs if i.folder == "Audio" and not i.path]
     tracks = sorted((n for n in disc_names if mixtape_media.is_mp3(n)), key=album_files.natural_key)
-    own_playlist = any(i.folder == "Audio" and i.name.lower() == "playlist.m3u" for i in inputs)
+    own_playlist = any(i.folder == "Audio" and not i.path and i.name.lower() == "playlist.m3u" for i in inputs)
     playlist = bool(spec.get("include_playlist")) and len(tracks) >= 2 and not own_playlist
     if playlist:
         text = mixtape_media.build_playlist(tracks).encode("utf-8")
@@ -12688,7 +12719,7 @@ async def api_mixtape_update_config(
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
     _check_dvd_options(tv, aspect)
-    if dvd_player and (problem := _dvd_problem(preset)):
+    if dvd_player and (problem := _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)):
         raise HTTPException(status_code=400, detail=problem)
     for key, value in (("dvd_player", dvd_player), ("tv", tv), ("aspect", aspect), ("keep_originals", keep_originals)):
         if value is not None:
@@ -12719,19 +12750,45 @@ def _append_staged(doc: dict[str, Any], entry: dict[str, Any]) -> None:
     doc["files"].append(entry)
 
 
-def _stage_entry(doc: dict[str, Any], *, name: str, fid: str, stored_name: str, size: int, folder: Optional[str] = None) -> dict[str, Any]:
-    """Add a file that is already in MIXTAPE_FILES_DIR to the staging doc (an upload and a converted file alike)."""
+def _stage_entry(
+    doc: dict[str, Any], *, name: str, fid: str, stored_name: str, size: int, folder: Optional[str] = None, path: str = ""
+) -> dict[str, Any]:
+    """Add a file that is already in MIXTAPE_FILES_DIR to the staging doc (an upload and a converted file alike). With
+    `path` (clean_tree_path) it keeps that folder tree, and its folder counts for nothing."""
     entry = {
         "id": fid,
         "name": name,
-        "folder": normalize_folder(folder if folder and folder != "auto" else None, name),
+        "folder": "Extras" if path else normalize_folder(folder if folder and folder != "auto" else None, name),
         "size_bytes": size,
         "source_type": "staged",
         "stored_name": stored_name,
         "added_at": time.time(),
+        **({"path": path} if path else {}),
     }
     _append_staged(doc, entry)
     return entry
+
+
+def _upload_tree_places(paths: str, count: int) -> list[tuple[str, str]]:
+    """(folder path, name) of each uploaded file from the `paths` form field: a JSON list with one relative path per
+    file, as a browser's webkitRelativePath gives ("MyGame/data/a.bin"). 400 for anything a disc cannot keep."""
+    try:
+        items = json.loads(paths)
+    except (ValueError, RecursionError):
+        items = None
+    if not isinstance(items, list) or len(items) != count or not all(isinstance(p, str) for p in items):
+        raise HTTPException(status_code=400, detail="'paths' must be a JSON list with one relative path for each file.")
+    out: list[tuple[str, str]] = []
+    for item in items:
+        text = item.replace("\\", "/")
+        folder, _, name = text.rpartition("/")
+        if text.startswith("/") or name in ("", ".", "..") or any(unicodedata.category(c) in ("Cc", "Cs") for c in name):
+            raise HTTPException(status_code=400, detail=f"Not a relative file path: {item[:80]!r}.")
+        try:
+            out.append((clean_tree_path(folder, name), name))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return out
 
 
 @app.post("/api/mixtape/staging/upload")
@@ -12739,15 +12796,19 @@ async def api_mixtape_upload_files(
     files: list[UploadFile] = File(...),
     folder: Optional[str] = Form(default=None),
     preset: str = Form(default="dvd-5-120mm"),
+    paths: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
+    """With `paths` the files keep a folder tree (see _upload_tree_places). One request takes at most 1000 files
+    (the form parser's limit), so a bigger folder is sent in several requests."""
+    places = _upload_tree_places(paths, len(files)) if isinstance(paths, str) and paths else None
     stored: list[dict[str, Any]] = []
     written: list[Path] = []
     MIXTAPE_FILES_DIR.mkdir(parents=True, exist_ok=True)
     try:
-        for uf in files:
-            if not uf or not uf.filename:
+        for i, uf in enumerate(files):
+            if not uf or not (uf.filename or places):
                 continue
-            orig_name = Path(uf.filename).name.strip() or "file.bin"
+            path, orig_name = places[i] if places else ("", Path(uf.filename).name.strip() or "file.bin")
             fid = uuid.uuid4().hex[:10]
             ext = Path(orig_name).suffix.lower()[:16]
             stored_name = f"{fid}{ext}"
@@ -12761,7 +12822,7 @@ async def api_mixtape_upload_files(
                         break
                     out_f.write(chunk)
                     sz += len(chunk)
-            stored.append({"name": orig_name, "fid": fid, "stored_name": stored_name, "size": sz})
+            stored.append({"name": orig_name, "path": path, "fid": fid, "stored_name": stored_name, "size": sz})
     except BaseException:  # nothing lists these yet, so nothing would ever remove them
         for p in written:
             p.unlink(missing_ok=True)
@@ -12788,7 +12849,7 @@ def _mixtape_free_bytes(preset: str, new_media: Any = None, largest: float = 1.0
     `new_media` is (is a video, seconds) of the file being converted: with "Also play in a DVD player" its DVD video
     takes room too."""
     doc = _load_mixtape_staging()
-    dvd_player = doc["dvd_player"] and not _dvd_problem(preset)
+    dvd_player = doc["dvd_player"] and not _dvd_problem(preset) and not _has_tree(doc["files"])
     keep = doc["keep_originals"]
     lay = _mixtape_layout(
         doc["files"], dvd_player=dvd_player, keep_originals=keep,
@@ -12819,7 +12880,9 @@ def _mixtape_free_bytes(preset: str, new_media: Any = None, largest: float = 1.0
 
 async def _mixtape_next_track() -> int:
     doc = _load_mixtape_staging()
-    return mixtape_media.next_track_number([str(f.get("name") or "") for f in doc["files"] if f.get("folder") == "Audio"])
+    return mixtape_media.next_track_number(
+        [str(f.get("name") or "") for f in doc["files"] if f.get("folder") == "Audio" and not f.get("path")]
+    )
 
 
 async def _mixtape_stage_converted(path: Path, name: str, folder: Optional[str] = None) -> dict[str, Any]:
@@ -13179,15 +13242,34 @@ async def api_mixtape_update_file(
     folder: Optional[str] = Form(default=None),
     name: Optional[str] = Form(default=None),
     preset: str = Form(default="dvd-5-120mm"),
+    path: Optional[str] = Form(default=None),
 ) -> dict[str, Any]:
+    """`path`: its folder tree ("" takes it out of the tree). Without one, picking another folder also takes it out."""
     doc = _load_mixtape_staging()
     target = next((f for f in doc["files"] if f.get("id") == file_id), None)
     if not target:
         raise HTTPException(status_code=404, detail="Staged file not found.")
-    if name is not None and name.strip():
-        target["name"] = Path(name.strip()).name
-    if folder is not None and folder.strip():
-        target["folder"] = normalize_folder(folder, target["name"])
+    new_name = Path(name.strip()).name if name is not None and name.strip() else str(target.get("name") or "")
+    new_folder = normalize_folder(folder, new_name) if folder is not None and folder.strip() else None
+    tree = str(target.get("path") or "")
+    if path is not None:
+        tree = path
+    elif new_folder and new_folder != target.get("folder"):
+        tree = ""
+    try:
+        tree = clean_tree_path(tree, new_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if tree:
+        new_folder = "Extras"
+    elif target.get("path") and not new_folder:
+        new_folder = categorize_filename(new_name)
+    target["name"] = new_name
+    if new_folder:
+        target["folder"] = new_folder
+    target.pop("path", None)
+    if tree:
+        target["path"] = tree
     _save_mixtape_staging(doc)
     return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
@@ -13213,6 +13295,34 @@ async def api_mixtape_delete_file(file_id: str, preset: str = "dvd-5-120mm") -> 
                 pass
     doc["files"] = kept
     _save_mixtape_staging(doc)
+    return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
+
+
+@app.delete("/api/mixtape/staging/tree")
+async def api_mixtape_delete_tree(path: str, preset: str = "dvd-5-120mm") -> dict[str, Any]:
+    """Remove every staged file under one folder of a tree ("MyGame") at once."""
+    try:
+        root = clean_tree_path(path).lower()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    doc = _load_mixtape_staging()
+    kept: list[dict[str, Any]] = []
+    removed: list[dict[str, Any]] = []
+    for f in doc["files"]:
+        under = root and f"{str(f.get('path') or '').lower()}/".startswith(f"{root}/")
+        (removed if under else kept).append(f)
+    if not removed:
+        raise HTTPException(status_code=404, detail="No staged files are in that folder.")
+    doc["files"] = kept
+    _save_mixtape_staging(doc)
+    for f in removed:
+        if f.get("source_type") == "staged" and f.get("stored_name"):
+            p = (MIXTAPE_FILES_DIR / Path(str(f["stored_name"])).name).resolve()
+            if p.parent == MIXTAPE_FILES_DIR.resolve():
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
 
