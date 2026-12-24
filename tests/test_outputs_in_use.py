@@ -134,7 +134,7 @@ def test_the_list_says_unfinished_instead_of_building():
       const renderBurnTarget = () => {}, outIsBdr = () => false, outIsCd = () => false, outKind = () => "", outThumb = () => "";
       const fmtBytes = (n) => `${n} B`, isCalibrationIso = () => false;
     """
-    run(stubs + func("renderOutputs") + f"""
+    run(stubs + func("audioCdText") + func("renderOutputs") + f"""
       const show = (more) => {{ outState.items = [{{ ...{json.dumps(base)}, ...more }}]; renderOutputs(); return $("#outputs-list").innerHTML; }};
       const cut = show({{ unfinished: true, unfinished_bytes: 77 }});
       check(cut.includes(">Unfinished<") && cut.includes("77 B") && !cut.includes("Building…"), "a cut-off build is unfinished");
