@@ -43,27 +43,16 @@ Under **Add and convert**, pick one or more audio or video files and press **Con
 
 This makes a data disc with MP3 and MP4 files. It is **not** a DVD-Video disc (see [Play it in a DVD player](#play-it-in-a-dvd-player) for that). A computer and most phones and media players play it. A stand-alone DVD player only plays it if it can read MP3 or MP4 files from a data disc, and many can't.
 
-## Add an album from your network
+## Add an album
 
-**Add an album** takes a whole album from a folder of music you already have, such as the one Plex or Jellyfin reads. The songs go on the disc and the cover goes into the Asset Library, so the picture on the disc can be the album cover.
+**Add an album** takes a folder with a whole album. The songs go on the disc and the cover goes into the Asset Library, so the picture on the disc can be the album cover.
 
-1. Open the folders until you see the album's cover, name and number of tracks.
-2. Pick a **Quality**. **Fit the room left** gives every track the same bitrate, the best one that fits. **Original files** copies them as they are.
-3. Press **Add Album**. All tracks are added together when the last one is ready. If you cancel, or a file can't be read, nothing is added.
-4. Press **Use Cover in 2D Art** to make the picture.
+1. Drop the album's folder on the card, or press **Choose Folder**. A folder on a network drive works too, because your computer opens it. On a phone that can't pick a folder, press **Choose Files** and pick the songs and the cover.
+2. Pick a **Quality**. **Fit the room left** gives every song the same bitrate, the best one that fits. **Original files** puts them on the disc as they are.
+3. Press **Add Album**. All songs are added together when the last one is ready. If you cancel, or a file can't be read, nothing is added.
+4. Press **Use Cover in 2D Art** to make the picture. To use another picture, or a hologram, make it in its own tab as usual: the album goes on the disc with it.
 
-The songs are numbered in album order, also when the album has `CD1` and `CD2` folders. The cover is a picture named `cover`, `folder` or `front` in the album's folder, the only picture there, or the one inside the first track. If the Mixtape was empty and still has its standard volume label, it gets the album's name.
-
-### Connect the folder
-
-HoloBurn reads a folder, so it needs no Plex account or token. It works with a folder on the same machine and with an NFS or SMB share that the machine has mounted.
-
-1. Mount the share on the machine that runs HoloBurn, if it is not there yet.
-2. In `docker-compose.yaml`, under `volumes:`, add `- /path/to/music:/media:ro`. The `ro` means HoloBurn can't change your files.
-3. Under `environment:`, add `HOLOBURN_MEDIA_DIR: /media`.
-4. Run `docker compose up -d`.
-
-Mount only the music: everyone who can open HoloBurn can see the names in this folder and put its songs on a disc. Hidden folders, and links that lead out of the folder, are not shown. If the share was mounted after HoloBurn started, restart the container.
+The songs are numbered in album order: by the track numbers in the files, else by file name. Folders such as `CD1` and `CD2` follow each other. The cover is the picture named `cover`, `folder` or `front`, else the first picture in the folder, else the one inside the first song. If the Mixtape was empty and still has its standard volume label, it gets the album's name.
 
 ## Play it in a DVD player
 

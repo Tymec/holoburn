@@ -22,14 +22,10 @@ services:
       - "8765:8765"
     volumes:
       - ./data:/data
-      # Music on this machine or a network share, for "Add an album" on the Mixtape tab. HoloBurn only reads it.
-      # Also uncomment HOLOBURN_MEDIA_DIR below.
-      # - /path/to/music:/media:ro
     environment:
       TZ: UTC
       # Do you open HoloBurn at a name of your own (not an IP address, "nas" or "nas.local") without a site password?
       # Then name it here. Separate several with commas.
       # HOLOBURN_ALLOWED_HOSTS: holoburn.example.org
-      # HOLOBURN_MEDIA_DIR: /media
       # Which render worker image the setup snippet names. Empty: this release. "edge": the newest build of main.
       HOLOBURN_WORKER_TAG: ${HOLOBURN_WORKER_TAG:-}
