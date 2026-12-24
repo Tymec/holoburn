@@ -1,10 +1,14 @@
 """Design findings for Batches and Settings (D14, D15, D16)."""
 
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
 
 from jsharness import JS, block, func, run
 
-STATIC = Path(__file__).resolve().parents[1] / "app/static"
+STATIC = ROOT / "app/static"
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 CSS = (STATIC / "style.css").read_text(encoding="utf-8")
 
