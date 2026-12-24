@@ -7339,7 +7339,7 @@ function syncDiscLegend(testTiles) {
   const source = holoPreviewState.mesh || holoPreviewState.image || holoPreviewState.depthData;
   const items = [["pic", source ? "Picture" : "Picture area (no source yet)"]];
   const data = window.mixtapeBandText?.();
-  if (data) items.push(["data", data]);
+  if (data) items.push([data.startsWith("Files inside") ? "files" : "data", data]);
   if (testTiles) items.push(["tile", "L/R test tiles"]);
   box.innerHTML = items.map(([kind, text]) => `<span><i class="legend-${kind}" aria-hidden="true"></i>${escapeHtml(text)}</span>`).join("");
 }
@@ -17642,10 +17642,60 @@ function toggleOpticalTurntable() {
     return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : mixtapeState.layout.hidden ? "Files inside the picture" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
   };
 
+  // What files in a share `f` of the turns do to the picture on screen, as one grey veil (docs/specs/hidden-mixtape.md,
+  // "How grey is grey"): a light part keeps 1 - f of its light, and the files add a haze of 8 % x f to light and dark parts.
+  // Those are amounts of light and a canvas blends screen values, so the veil is solved to be right for white and black.
+  const FILE_HAZE = 0.08;
+  function filesVeil(f) {
+    const screen = (v) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055);
+    const black = screen(FILE_HAZE * f), white = screen(1 - f + FILE_HAZE * f);
+    const alpha = 1 - white + black;
+    return { alpha, grey: alpha > 0 ? Math.round((black / alpha) * 255) : 0 };
+  }
+
+  // The veil over one file area. The files thin out over the soft edge: on the side away from the rim or hub they start
+  // at, and on both sides of a middle ring. The thin file rings are not drawn: on screen they would show a pattern the
+  // disc does not have.
+  function drawFilesVeil(ctx, cx, cy, pxPerMm, band, share, softMm) {
+    const width = band.r1 - band.r0;
+    const soft = Math.min(softMm || 0, band.zone === "middle" ? width / 2 : width);
+    const g = ctx.createRadialGradient(cx, cy, band.r0 * pxPerMm, cx, cy, band.r1 * pxPerMm);
+    const stop = (mm, f) => {
+      const { alpha, grey } = filesVeil(f);
+      g.addColorStop(Math.max(0, Math.min(1, mm / width)), `rgba(${grey}, ${grey}, ${grey}, ${alpha.toFixed(4)})`);
+    };
+    const steps = [0, 0.25, 0.5, 0.75, 1];
+    if (soft > 0 && band.zone !== "inner") for (const t of steps) stop(soft * t, share * t);
+    else stop(0, share);
+    if (soft > 0 && band.zone !== "outer") for (const t of steps) stop(width - soft * (1 - t), share * (1 - t));
+    else stop(width, share);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, band.r1 * pxPerMm, 0, Math.PI * 2);
+    ctx.arc(cx, cy, band.r0 * pxPerMm, 0, Math.PI * 2, true);
+    ctx.fill("evenodd");
+  }
+
+  // "With Files" on the disc previews: only there when the picture runs through the files.
+  let filesShown = true;
+  function syncFilesButtons(form, lay) {
+    for (const btn of $$(`.files-look-btn[data-form="${form}"]`)) {
+      btn.classList.toggle("hidden", !lay?.hidden);
+      btn.setAttribute("aria-pressed", String(filesShown));
+    }
+  }
+  for (const btn of $$(".files-look-btn")) {
+    btn.addEventListener("click", () => {
+      filesShown = !filesShown;
+      redrawAllDiscPreviews();
+    });
+  }
+
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
     const lay = filesLayout(opts.form);
-    if (!lay) return null;
+    syncFilesButtons(opts.form, lay);
+    if (!lay || (lay.hidden && !filesShown)) return null;
     const bands = mixtapeBands(lay);
 
     for (const band of bands) {
@@ -17654,23 +17704,26 @@ function toggleOpticalTurntable() {
       const splitR = band.zone === "inner" ? r1 : r0;
 
       ctx.save();
-      // Translucent cyan annulus for Mixtape data band
-      ctx.beginPath();
-      ctx.arc(cx, cy, r1, 0, Math.PI * 2);
-      ctx.arc(cx, cy, r0, 0, Math.PI * 2, true);
-      ctx.fillStyle = lay.hidden ? "rgba(56, 189, 248, 0.12)" : "rgba(56, 189, 248, 0.22)";
-      ctx.fill("evenodd");
-
-      // Crisp dashed boundary circle between hologram and data zone
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
-      ctx.lineWidth = Math.max(1.25, pxPerMm * 0.25);
-      ctx.setLineDash([5, 4]);
-      for (const edge of band.zone === "middle" ? [r0, r1] : [splitR]) {
+      if (lay.hidden) drawFilesVeil(ctx, cx, cy, pxPerMm, band, lay.share, lay.soft_edge_mm);
+      else {
+        // Translucent cyan annulus for Mixtape data band
         ctx.beginPath();
-        ctx.arc(cx, cy, edge, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+        ctx.arc(cx, cy, r0, 0, Math.PI * 2, true);
+        ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+        ctx.fill("evenodd");
+
+        // Crisp dashed boundary circle between hologram and data zone
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.92)";
+        ctx.lineWidth = Math.max(1.25, pxPerMm * 0.25);
+        ctx.setLineDash([5, 4]);
+        for (const edge of band.zone === "middle" ? [r0, r1] : [splitR]) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, edge, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
       }
-      ctx.setLineDash([]);
 
       if (opts.label !== false) {
         // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms

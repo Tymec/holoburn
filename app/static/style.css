@@ -6009,6 +6009,7 @@ body.mock .rail { top: var(--mock-h); }
 .stage-legend i { display: inline-block; width: 10px; height: 10px; margin-right: var(--s1); }
 .stage-legend .legend-pic { border: 1px dashed var(--muted); }
 .stage-legend .legend-data { background: rgba(56, 189, 248, 0.6); }
+.stage-legend .legend-files { background: color-mix(in srgb, var(--muted) 45%, transparent); }
 .stage-legend .legend-tile { background: var(--muted); }
 .show-disc-btn { display: none; margin-left: auto; }
 @media (max-width: 860px) { .show-disc-btn { display: inline-flex; } }

@@ -103,5 +103,45 @@ check(window.mixtapeSpace("form-hologram") === "shrunk", "fitted");
 """)
 
 
+def test_files_veil_gives_the_light_of_the_spec():
+    """White keeps 1 - f of its light plus the haze, black gets the haze (docs/specs/hidden-mixtape.md)."""
+    run("const FILE_HAZE = 0.08;" + func("filesVeil") + """
+const light = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+for (const f of [0.1, 0.25, 0.5]) {
+  const { alpha, grey } = filesVeil(f);
+  const black = light(alpha * grey / 255), white = light(1 - alpha + alpha * grey / 255);
+  check(Math.abs(black - 0.08 * f) < 0.001, `haze ${f}: ${black}`);
+  check(Math.abs(white - (1 - f + 0.08 * f)) < 0.005, `light ${f}: ${white}`);
+}
+check(filesVeil(0).alpha < 1e-9, "no files, no veil");
+""")
+    assert "const FILE_HAZE = 0.08;" in JS
+
+
+def test_files_veil_fades_on_the_side_of_the_picture():
+    run("const FILE_HAZE = 0.08;" + func("filesVeil") + func("drawFilesVeil") + """
+const stops = (zone, soft) => {
+  const out = [];
+  const ctx = { createRadialGradient: () => ({ addColorStop: (at, c) => out.push([at, Number(c.split(",")[3].slice(0, -1))]) }),
+    beginPath() {}, arc() {}, fill() {} };
+  drawFilesVeil(ctx, 0, 0, 1, { zone, r0: 40, r1: 50 }, 0.25, soft);
+  check(out.every((s, i) => !i || s[0] >= out[i - 1][0]), `${zone}: stops in order`);
+  return [out[0][1] > 0, out.at(-1)[1] > 0];
+};
+check(String(stops("outer", 4)) === "false,true", "outer");
+check(String(stops("inner", 4)) === "true,false", "inner");
+check(String(stops("middle", 40)) === "false,false", "middle");
+check(String(stops("outer", 0)) === "true,true", "no soft edge");
+""")
+
+
+def test_with_files_button_on_every_disc_preview():
+    buttons = re.findall(r"<button[^>]*files-look-btn[^>]*>With Files</button>", HTML)
+    assert len(buttons) == 6
+    for form in ("hologram", "tilt", "art2d", "zoetrope"):
+        assert any(f'data-form="form-{form}"' in b for b in buttons)
+    assert all('aria-pressed="true"' in b and "btn hidden" in b for b in buttons)
+
+
 def test_zone_names():
     run(block("const zoneName = ", ";\n") + 'check(zoneName("middle") === "Middle Ring" && zoneName("inner") === "Inner Hub", "names");')

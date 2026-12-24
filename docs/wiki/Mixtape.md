@@ -39,6 +39,7 @@ This switch is off by default. When it is on, the files are spread over a wider 
 - **Share of the file area used by files** (10 to 50 %, default 25 %): lower keeps the picture brighter, but the file area gets wider.
 - The line under it says what your choice costs.
 - If a file may show as a thin ring, HoloBurn names it.
+- **With Files** above each disc preview switches between the picture with and without the files, so you can see the difference. It is an estimate, and it does not show thin rings.
 
 It is not perfect. The picture gets fainter where the files are, and it was not tried on a real disc yet. CDs and discs that also play in a DVD player cannot use it.
 
