@@ -24,6 +24,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 os.environ.get("HOLOBURN_DATA_DIR") or os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
+sys.path.insert(0, str(ROOT / "tests"))
+from jsharness import block, func, run  # noqa: E402
+
 import dvd_video  # noqa: E402
 import mixtape  # noqa: E402
 import server  # noqa: E402
@@ -504,3 +507,63 @@ def test_cd_data_folder_holds_the_tree(staging, tmp_path):
         (f"MyGame/{long}", f"MyGame/{cut}"), ("MyGame/a;b", "MyGame/a_b"),
         ("MyGame/Data", "MyGame/data"), ("MyGame/Data/A.bin", "MyGame/data/A_2.bin"),
     }
+
+
+# ---- the page (app/static/app.js) ----
+
+PAGE = "\n".join(func(n) for n in ("mixtapeTrees", "renamedText", "treeBatches", "addMixtapeTree", "removeMixtapeTree",
+                                   "showTreeStatus")) + block("  const filesText", ";") + block("  const TREE_JUNK", ";") + """
+const mixtapeState = { files: [], uploading: false }, treeUpload = { stop: null };
+const els = {};
+globalThis.$ = (id) => (els[id] ??= { textContent: "", classList: { toggle() {}, add() {}, remove() {} } });
+const activePresetId = () => "p", toast = () => {}, MIXTAPE_ON_TEXT = "", fmtBytes = (n) => `${n} B`;
+const failReason = (e) => e.message;
+const applyMixtapePayload = (d) => { mixtapeState.files = d.files; return false; };
+const sent = [], deleted = [];
+let answer = () => ({ ok: true });
+globalThis.fetch = async (url) => { deleted.push(url); mixtapeState.files = []; return { ok: true, json: async () => ({ files: [] }) }; };
+const postFormWithProgress = async (url, fd) => {
+  const paths = JSON.parse(fd.get("paths"));
+  sent.push(paths);
+  const r = answer(sent.length);
+  const files = paths.map((p) => ({ path: p.slice(0, p.lastIndexOf("/")), size_bytes: 1 }));
+  return r.ok ? { ok: true, status: 200, data: { files: [...mixtapeState.files, ...files] } } : { ok: false, status: 400, data: { detail: r.detail } };
+};
+const picked = (n, root = "Game") => Array.from({ length: n }, (_, i) => ({ file: new File(["x"], `${i}`), path: `${root}/data/${i}` }));
+const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${JSON.stringify(a)} is not ${JSON.stringify(b)}`); };
+"""
+
+
+def test_page_sends_a_big_folder_in_parts_without_junk():
+    run(PAGE + """
+      await addMixtapeTree([...picked(1201), { file: new File(["x"], "t"), path: "Game/Thumbs.db" }]);
+      eq(sent.map((p) => p.length), [500, 500, 201]);
+      eq(mixtapeTrees(mixtapeState.files), [{ root: "Game", count: 1201, bytes: 1201 }]);
+      eq($("#tree-status").textContent, "Added 'Game': 1,201 files, 1201 B.");
+      await addMixtapeTree(picked(1, "GAME"));  // the same folder on a disc
+      eq(sent.length, 3);
+      eq($("#tree-status").textContent, "'GAME' is already in the Mixtape. Remove it from the list first.");
+      eq(treeBatches([{ file: { size: 6 } }, { file: { size: 6 } }, { file: { size: 1 } }], 9, 10).map((b) => b.length), [1, 2]);
+    """)
+
+
+def test_page_takes_a_half_uploaded_folder_out_again():
+    run(PAGE + """
+      answer = (n) => (n < 2 ? { ok: true } : { ok: false, detail: "The disk is full" });
+      await addMixtapeTree(picked(700));
+      eq(deleted, ["/api/mixtape/staging/tree?path=Game&preset=p"]);
+      eq($("#tree-status").textContent, "The disk is full. Nothing was added.");
+      eq(mixtapeState.uploading, false);
+      answer = (n) => { treeUpload.stop.abort(); return { ok: true }; };
+      await addMixtapeTree(picked(700));
+      eq($("#tree-status").textContent, "Cancelled. Nothing was added.");
+    """)
+
+
+def test_page_shows_the_changed_names():
+    run(PAGE + """
+      eq(renamedText([]), "");
+      eq(renamedText([{ from: "G/a", to: "G/b" }]), "This disc cannot hold one of the names in the folder: G/a becomes G/b. A game or program that looks for the old name may not start.");
+      const many = Array.from({ length: 5 }, (_, i) => ({ from: `a${i}`, to: `b${i}` }));
+      if (!renamedText(many).includes("5 of the names in the folder: a0 becomes b0; a1 becomes b1; a2 becomes b2; and 2 more.")) throw new Error(renamedText(many));
+    """)

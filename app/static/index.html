@@ -2295,6 +2295,22 @@
             <button type="button" class="btn secondary hidden" id="btn-album-cover">Use Cover in 2D Art</button>
           </div>
 
+          <!-- Add a folder: a whole folder tree, unchanged -->
+          <div class="mixtape-convert" id="tree-add">
+            <div class="mixtape-convert-head">
+              <strong>Add a folder as it is</strong>
+              <p class="hint">For a PC game, a program or a backup. Every file keeps its name and its place in the folder, so it can still start from the disc.</p>
+            </div>
+            <div class="album-drop" id="tree-drop">
+              <svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg>
+              <span class="hint">Drop the folder here, or:</span>
+              <button type="button" class="btn secondary" id="btn-tree-folder">Choose Folder</button>
+              <button type="button" class="btn secondary hidden" id="btn-tree-cancel">Cancel</button>
+              <input type="file" id="tree-folder-input" webkitdirectory multiple class="hidden" aria-label="Folder to add" />
+            </div>
+            <div class="mixtape-warn-banner hidden" id="tree-status" role="status" aria-live="polite"></div>
+          </div>
+
           <!-- Staged Files List -->
           <div class="mixtape-files-panel">
             <div class="mixtape-files-head">
@@ -2312,6 +2328,7 @@
               <div class="muted small mixtape-empty">No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture.</div>
             </div>
             <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner-files" role="status"></div>
+            <div class="mixtape-warn-banner hidden" id="mixtape-renamed" role="status"></div>
             <p class="hint hidden" id="mixtape-next-step"></p>
           </div>
 

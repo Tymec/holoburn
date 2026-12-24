@@ -17887,12 +17887,37 @@ function toggleOpticalTurntable() {
     ctx.restore();
   }
 
+  const filesText = (n) => `${n.toLocaleString()} ${n === 1 ? "file" : "files"}`;
+
+  // The folder trees among the files: [{ root, count, bytes }]. A disc sees "Game" and "game" as one folder.
+  function mixtapeTrees(files) {
+    const trees = new Map();
+    for (const f of files) {
+      if (!f.path) continue;
+      const root = f.path.split("/")[0];
+      const t = trees.get(root.toLowerCase()) || { root, count: 0, bytes: 0 };
+      t.count++;
+      t.bytes += f.size_bytes || 0;
+      trees.set(root.toLowerCase(), t);
+    }
+    return [...trees.values()];
+  }
+
+  // What to say when a disc cannot keep every name of a folder tree.
+  function renamedText(renamed) {
+    if (!renamed?.length) return "";
+    const some = renamed.slice(0, 3).map((r) => `${r.from} becomes ${r.to}`).join("; ");
+    const more = renamed.length > 3 ? `; and ${renamed.length - 3} more` : "";
+    return `This disc cannot hold ${renamed.length === 1 ? "one of the names" : `${renamed.length} of the names`} in the folder: ${some}${more}. A game or program that looks for the old name may not start.`;
+  }
+
   function renderMixtapeFsTree() {
     const el = $("#mixtape-fs-tree");
     if (!el) return;
     const folders = ["Audio", "Video", "Images", "3D", "Extras"];
     const grouped = new Map();
     for (const f of mixtapeState.files) {
+      if (f.path) continue; // part of a folder tree, listed as one line below
       const fld = folders.includes(f.folder) ? f.folder : "Extras";
       if (!grouped.has(fld)) grouped.set(fld, []);
       grouped.get(fld).push({ name: f.name, size: f.size_bytes || 0 });
@@ -17901,9 +17926,14 @@ function toggleOpticalTurntable() {
       if (!grouped.has("Extras")) grouped.set("Extras", []);
       grouped.get("Extras").push({ name: "HOLOGRAM-GUIDE.txt", size: 2048, auto: true });
     }
+    const trees = mixtapeTrees(mixtapeState.files);
     const activeFolders = folders.filter((fld) => (grouped.get(fld)?.length || 0) > 0);
     const lines = [`/ (${mixtapeState.volume_label || "HOLOBURN_MIXTAPE"})`];
-    if (!activeFolders.length) {
+    trees.forEach((t, i) => {
+      const last = i === trees.length - 1 && !activeFolders.length;
+      lines.push(`${last ? "└──" : "├──"} ${t.root}/  [${filesText(t.count)}, ${fmtBytes(t.bytes)}]`);
+    });
+    if (!activeFolders.length && !trees.length) {
       lines.push("└── (empty — add files or enable Viewing Guide)");
     } else {
       activeFolders.forEach((fld, fi) => {
@@ -18085,6 +18115,7 @@ function toggleOpticalTurntable() {
     // Filter counts
     const counts = { ALL: mixtapeState.files.length, Audio: 0, Video: 0, Images: 0, "3D": 0, Extras: 0 };
     for (const f of mixtapeState.files) {
+      if (f.path) continue; // a folder tree is not in one of these folders
       if (counts[f.folder] != null) counts[f.folder]++;
       else counts.Extras++;
     }
@@ -18102,10 +18133,10 @@ function toggleOpticalTurntable() {
     // File list
     const listEl = $("#mixtape-file-list");
     if (listEl) {
-      const visible = mixtapeState.filterFolder === "ALL"
-        ? mixtapeState.files
-        : mixtapeState.files.filter((f) => f.folder === mixtapeState.filterFolder);
-      if (!visible.length) {
+      const all = mixtapeState.filterFolder === "ALL";
+      const visible = mixtapeState.files.filter((f) => !f.path && (all || f.folder === mixtapeState.filterFolder));
+      const trees = all ? mixtapeTrees(mixtapeState.files) : [];
+      if (!visible.length && !trees.length) {
         listEl.innerHTML = `<div class="muted small mixtape-empty">${
           mixtapeState.files.length
             ? `No files in /${escapeHtml(mixtapeState.filterFolder)}/.`
@@ -18113,7 +18144,17 @@ function toggleOpticalTurntable() {
         }</div>`;
       } else {
         const folders = ["Audio", "Video", "Images", "3D", "Extras"];
-        listEl.innerHTML = visible.map((f) => `
+        listEl.innerHTML = trees.map((t) => `
+          <div class="mixtape-file-row">
+            <div class="mixtape-file-name">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#i-folder"/></svg>
+              <span class="fn" title="${escapeHtml(t.root)}">${escapeHtml(t.root)}</span>
+            </div>
+            <span class="mixtape-file-size">${filesText(t.count)}</span>
+            <span class="mixtape-file-size">${fmtBytes(t.bytes)}</span>
+            <button type="button" class="icon-btn mixtape-file-del" data-del-tree="${escapeHtml(t.root)}" title="Remove folder from Mixtape" aria-label="Remove folder ${escapeHtml(t.root)}"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-x"/></svg></button>
+          </div>
+        `).join("") + visible.map((f) => `
           <div class="mixtape-file-row" data-file-id="${escapeHtml(f.id)}">
             <div class="mixtape-file-name">
               <span class="fn" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
@@ -18134,6 +18175,13 @@ function toggleOpticalTurntable() {
             const r = await fetch(`/api/mixtape/staging/file/${encodeURIComponent(sel.dataset.moveFile)}`, { method: "PATCH", body: fd });
             if (r.ok) applyMixtapePayload(await r.json());
             else await mixtapeFileFailed(r);
+          });
+        });
+        listEl.querySelectorAll("[data-del-tree]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            const r = await removeMixtapeTree(btn.dataset.delTree);
+            if (!r.ok) await mixtapeFileFailed(r);
           });
         });
         listEl.querySelectorAll("[data-del-file]").forEach((btn) => {
@@ -18220,6 +18268,11 @@ function toggleOpticalTurntable() {
       if (above && warnEl) {
         above.textContent = warnEl.textContent;
         above.className = warnEl.className;
+      }
+      const renamed = $("#mixtape-renamed");
+      if (renamed) {
+        renamed.textContent = renamedText(lay.renamed);
+        renamed.classList.toggle("hidden", !lay.renamed?.length);
       }
     }
 
@@ -18449,6 +18502,107 @@ function toggleOpticalTurntable() {
         dz.innerHTML = origHtml;
         rebindFileInput();
       }
+    }
+  }
+
+  async function removeMixtapeTree(root) {
+    const q = new URLSearchParams({ path: root, preset: activePresetId() });
+    const r = await fetch(`/api/mixtape/staging/tree?${q}`, { method: "DELETE" });
+    if (r.ok) applyMixtapePayload(await r.json());
+    return r;
+  }
+
+  // Files the operating system leaves in folders; nothing on a disc needs them.
+  const TREE_JUNK = /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
+
+  // The server takes at most 1000 files in one request, and 30 GB.
+  function treeBatches(files, maxFiles = 500, maxBytes = 4e9) {
+    const out = [];
+    let bytes = 0;
+    for (const f of files) {
+      const last = out[out.length - 1];
+      if (!last || last.length >= maxFiles || bytes + f.file.size > maxBytes) {
+        out.push([f]);
+        bytes = f.file.size;
+      } else {
+        last.push(f);
+        bytes += f.file.size;
+      }
+    }
+    return out;
+  }
+
+  const treeUpload = { stop: null };
+  function showTreeStatus(text, tone = "") {
+    const box = $("#tree-status");
+    if (!box) return;
+    box.textContent = text || "";
+    box.classList.toggle("hidden", !text);
+    box.classList.toggle("is-error", tone === "error");
+    box.classList.toggle("is-ok", tone === "ok");
+  }
+
+  // Upload folders with everything in them, all or nothing: half a game is of no use.
+  async function addMixtapeTree(picked) {
+    if (mixtapeState.uploading) return;
+    const files = picked.filter(({ path }) => path.includes("/") && !TREE_JUNK.test(path));
+    if (!files.length) return showTreeStatus("There are no files in this folder.", "error");
+    const roots = [...new Set(files.map(({ path }) => path.split("/")[0]))];
+    const staged = new Set(mixtapeTrees(mixtapeState.files).map((t) => t.root.toLowerCase()));
+    const twice = roots.find((r) => staged.has(r.toLowerCase()));
+    if (twice) return showTreeStatus(`'${twice}' is already in the Mixtape. Remove it from the list first.`, "error");
+    const total = files.reduce((n, f) => n + f.file.size, 0) || 1;
+    mixtapeState.uploading = true;
+    treeUpload.stop = new AbortController();
+    $("#btn-tree-folder").disabled = true;
+    $("#btn-tree-cancel").classList.remove("hidden");
+    let sent = 0;
+    let turnedOn = false;
+    const progress = (bytes) => showTreeStatus(`Uploading ${filesText(files.length)}… ${Math.min(99, Math.floor((bytes / total) * 100))}%`);
+    progress(0);
+    try {
+      for (const batch of treeBatches(files)) {
+        if (treeUpload.stop.signal.aborted) throw new DOMException("Cancelled.", "AbortError");
+        const size = batch.reduce((n, f) => n + f.file.size, 0);
+        const fd = new FormData();
+        for (const { file } of batch) fd.append("files", file);
+        fd.append("paths", JSON.stringify(batch.map(({ path }) => path)));
+        fd.append("preset", activePresetId());
+        const r = await postFormWithProgress("/api/mixtape/staging/upload", fd, (f) => progress(sent + size * f), treeUpload.stop.signal);
+        if (!r.ok || !r.data) throw new Error(typeof r.data?.detail === "string" && r.data.detail ? r.data.detail : `The server said no (${r.status}).`);
+        sent += size;
+        turnedOn = applyMixtapePayload(r.data) || turnedOn;
+      }
+      showTreeStatus(`Added '${roots.join("', '")}': ${filesText(files.length)}, ${fmtBytes(total)}.`, "ok");
+      if (turnedOn) toast(`Added. ${MIXTAPE_ON_TEXT}`);
+    } catch (err) {
+      let left = false;
+      for (const root of roots) { // 404: nothing of it had arrived
+        const r = await removeMixtapeTree(root).catch(() => null);
+        left = left || !(r?.ok || r?.status === 404);
+      }
+      const tail = left ? "Part of the folder is in the list. Remove it there." : "Nothing was added.";
+      if (err.name === "AbortError") showTreeStatus(`Cancelled. ${tail}`, left ? "error" : "");
+      else showTreeStatus(`${(failReason(err) || "The folder could not be added.").replace(/[.!]*$/, ".")} ${tail}`, "error");
+    } finally {
+      mixtapeState.uploading = false;
+      treeUpload.stop = null;
+      $("#btn-tree-folder").disabled = false;
+      $("#btn-tree-cancel").classList.add("hidden");
+    }
+  }
+
+  // Dropped things: folders stay as they are, single files are sorted as usual.
+  async function dropOnMixtape(dt) {
+    if (mixtapeState.uploading) return;
+    try {
+      const picked = await droppedFiles(dt);
+      const tree = picked.filter(({ path }) => path.includes("/"));
+      const single = picked.filter(({ path }) => !path.includes("/"));
+      if (single.length) await uploadMixtapeFiles(single.map(({ file }) => file));
+      if (tree.length || !single.length) await addMixtapeTree(tree);
+    } catch (err) {
+      showTreeStatus(failReason(err) || "The folder could not be read.", "error");
     }
   }
 
@@ -18884,9 +19038,29 @@ function toggleOpticalTurntable() {
     dz.addEventListener("drop", (e) => {
       e.preventDefault();
       dz.classList.remove("is-dragover");
-      if (e.dataTransfer?.files?.length) uploadMixtapeFiles(e.dataTransfer.files);
+      if (e.dataTransfer?.items?.length || e.dataTransfer?.files?.length) dropOnMixtape(e.dataTransfer);
     });
   }
+
+  const treeInput = $("#tree-folder-input");
+  $("#btn-tree-folder")?.addEventListener("click", () => treeInput?.click());
+  $("#btn-tree-cancel")?.addEventListener("click", () => treeUpload.stop?.abort());
+  treeInput?.addEventListener("change", () => {
+    const picked = pickedFiles(treeInput.files);
+    treeInput.value = "";
+    if (picked.length) addMixtapeTree(picked);
+  });
+  const treeDrop = $("#tree-drop");
+  treeDrop?.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    if (!mixtapeState.uploading) treeDrop.classList.add("is-dragover");
+  });
+  treeDrop?.addEventListener("dragleave", () => treeDrop.classList.remove("is-dragover"));
+  treeDrop?.addEventListener("drop", (e) => {
+    e.preventDefault();
+    treeDrop.classList.remove("is-dragover");
+    dropOnMixtape(e.dataTransfer);
+  });
 
   // Add from Asset Library handled via shared [data-pick-lib="all"][data-pick-tab="mixtape"] picker modal
 
