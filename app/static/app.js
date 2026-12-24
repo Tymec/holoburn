@@ -18221,12 +18221,16 @@ function toggleOpticalTurntable() {
     $("#mixtape-middle")?.classList.toggle("hidden", !shown);
     const inp = $("#mixtape-middle-mm");
     if (inp && document.activeElement !== inp) inp.value = mixtapeState.middle_mm || "";
+    if (inp && lay?.middle_range_mm) { // the + and - buttons stay where these files fit, in half millimetres
+      const [from, to] = lay.middle_range_mm.map((mm) => Number(mm) * 2);
+      if (Math.floor(to) >= Math.ceil(from)) [inp.min, inp.max] = [Math.ceil(from) / 2, Math.floor(to) / 2];
+    }
     const hint = $("#mixtape-middle-hint");
     if (hint) {
       const range = lay?.middle_range_mm;
       const now = shown && range && lay.middle_mm != null
         ? ` Now at ${Number(lay.middle_mm).toFixed(1)} mm. These files allow ${Number(range[0]).toFixed(1)} to ${Number(range[1]).toFixed(1)} mm.` : "";
-      hint.textContent = `Leave it empty to keep the ring centered.${now}`;
+      hint.textContent = `Leave it empty to keep the ring centred.${now}`;
     }
   }
 

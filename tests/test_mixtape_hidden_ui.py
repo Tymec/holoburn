@@ -37,7 +37,7 @@ def test_switch_is_off_says_experimental_and_tells_the_truth():
 def test_middle_ring_card_and_start():
     assert 'data-zone="middle"' in HTML and "<strong>Middle Ring</strong>" in HTML
     field = re.search(r'<input[^>]*id="mixtape-middle-mm"[^>]*>', HTML).group(0)
-    assert 'min="20"' in field and 'max="60"' in field and 'placeholder="Centered"' in field
+    assert 'min="20"' in field and 'max="60"' in field and 'placeholder="Centred"' in field
 
 
 def test_saves_reads_back_and_sends_the_fields():
@@ -82,6 +82,7 @@ def test_middle_start_shows_where_the_ring_is():
 renderMixtapeMiddle();
 check($("#mixtape-middle-mm").value === "" && !$("#mixtape-middle").classList.contains("hidden"), "centred");
 check($("#mixtape-middle-hint").textContent.includes("Now at 38.5 mm. These files allow 27.0 to 52.3 mm"), $("#mixtape-middle-hint").textContent);
+check($("#mixtape-middle-mm").min === 27 && $("#mixtape-middle-mm").max === 52, "the buttons stay in the allowed range");
 mixtapeState.zone = "outer";
 renderMixtapeMiddle();
 check($("#mixtape-middle").classList.contains("hidden"), "only for a middle ring");
