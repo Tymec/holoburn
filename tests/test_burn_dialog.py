@@ -38,7 +38,7 @@ def test_only_a_marked_refusal_offers_the_override(reason, mark):
       const r = refused ? reply({ detail: reason }, 409) : reply({ id: "j", title: "t" });
       return { ...r, headers: { get: (h) => (refused && h === "X-HoloBurn-Burn" ? mark : null) } };
     };
-    """ + func("confirmBurn") + func("pickedBurnEngine") + block("window.burnItem = async", "\n};") + r"""
+    """ + func("audioCdText") + func("confirmBurn") + func("pickedBurnEngine") + block("window.burnItem = async", "\n};") + r"""
     let shown = "";
     try { await window.burnItem("a", "a.iso"); } catch (e) { shown = e.message; }
     if (mark) {

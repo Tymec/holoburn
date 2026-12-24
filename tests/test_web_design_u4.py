@@ -148,10 +148,14 @@ def test_add_to_iso_is_off_until_an_iso_is_picked():
 const btn = { disabled: false }, out = { textContent: "", classList: { toggle: () => {} } };
 const $ = (s) => ({ "#btn-mixtape-apply-iso": btn, "#mixtape-apply-reason": out, "#mixtape-target-iso": { value: "" } })[s];
 let mixtapeApplyCheck = 0, mixtapeApplyInfo = null;
+const mixtapeState = { cd_player: false };
 const syncMixtapeApplyLabels = () => {};
 """ + func("syncMixtapeApply") + """
 await syncMixtapeApply();
 check(btn.disabled && out.textContent === "Pick an ISO first.", btn.disabled + " " + out.textContent);
+mixtapeState.cd_player = true;
+await syncMixtapeApply();
+check(btn.disabled && out.textContent.startsWith("Music for CD players") && out.className === "muted small", out.className + " " + out.textContent);
 """)
 
 

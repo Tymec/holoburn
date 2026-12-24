@@ -4263,6 +4263,15 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
 .mixtape-dvd input[aria-disabled="true"], .mixtape-dvd input[aria-disabled="true"] + span { cursor: not-allowed; opacity: .5; }
 #nav-mixtape-badge.is-off { background: var(--raised); color: var(--muted); }
 .mixtape-dvd-options { display: flex; flex-direction: column; gap: var(--s2); }
+.out-audio { display: block; font-size: var(--fs-sm); }
+.mixtape-cd-summary { color: var(--text); font-weight: 600; }
+.mixtape-cd-tracks { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.mixtape-cd-tracks:empty { display: none; }
+.mixtape-cd-tracks li { display: grid; grid-template-columns: 3ch minmax(0, 1fr) auto; gap: var(--s2); padding: var(--s1) var(--s2); }
+.mixtape-cd-tracks li + li { border-top: 1px solid var(--line); }
+.mixtape-cd-tracks .num, .mixtape-cd-tracks .len { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.mixtape-cd-tracks .name { overflow-wrap: anywhere; }
+.mixtape-cd-tracks .by { color: var(--muted); }
 .mixtape-dvd-selects { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--s2); }
 .mixtape-zone-card:disabled {
   opacity: .5;

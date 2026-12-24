@@ -98,6 +98,22 @@ The option **Also play in a DVD player** turns the Mixtape's audio and video fil
 - Converting takes a while, mostly for video. It needs free disk space of about twice the DVD video. You can cancel it.
 - A disc image with a DVD player Mixtape cannot be spliced again. Rebuild the disc to change its files. The same goes for adding this option to an image that already has a Mixtape.
 
+## Play it in a CD player
+
+**Not tried on a real CD player yet.** Burn a test disc and try it in your player before you rely on it, or give it to someone.
+
+The option **This disc plays in a CD player** turns the Mixtape's songs into the tracks of a CD. A 2D picture goes on the disc outside the songs. Turn it on in the **Mixtape** tab with a CD preset. An assistant can set it with the `mixtape` tool (`action=config`, `cd_player=true`), and the API with `POST /api/mixtape/staging/config`.
+
+1. Pick a CD preset above the disc preview, then add your songs. They play in the order you added them.
+2. Turn on **This disc plays in a CD player**. The tab shows the number of songs, the minutes, where the picture starts and the track list, with titles and artists from the files.
+3. Make the disc on the **2D Art** or **Zoetrope** tab, then burn it on **ISOs & Burn**.
+
+- Only songs can be on the disc: no other files, no folders, no viewing guide and no playlist. Ring choice and size limits have no effect.
+- Longer music leaves less room for the picture. If the songs do not fit, the tab says why.
+- It turns off **Also play in a DVD player**: a disc is for one kind of player.
+- It needs a blank CD-R and is burned with cdrdao. The disc image can't be downloaded or burned elsewhere, and you can't add it to a finished disc image.
+- Very old CD players may play loud noise after the last song.
+
 ## Add files to a finished disc image
 
 You don't have to rebuild a hologram to add files. Under **Add to an Existing ISO**, pick the ISO and press **Add to ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
@@ -142,4 +158,4 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 ## Limits
 
 - With several copies (**Copies Around Disc**), all copies are made to fit the same way, because they all reach equally far out.
-- Without **Also play in a DVD player** it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.
+- Without **Also play in a DVD player** or **This disc plays in a CD player** it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.

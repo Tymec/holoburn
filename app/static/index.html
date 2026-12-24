@@ -2337,7 +2337,7 @@
               <input type="checkbox" id="mixtape-enabled-toggle" />
               <span>
                 <strong>Add these files to new discs</strong>
-                <small class="muted">Every Hologram, Tilt, 2D Art and Zoetrope build includes them.</small>
+                <small class="muted" id="mixtape-enabled-toggle-uses">Every Hologram, Tilt, 2D Art and Zoetrope build includes them.</small>
               </span>
             </label>
           </div>
@@ -2347,6 +2347,7 @@
               <span class="visual-group-title">Data Ring Placement <span role="button" tabindex="0" class="help-btn" data-help="mixtape_zone" aria-label="Help: Data Ring Placement">?</span></span>
               <span class="visual-group-chip" id="mixtape-zone-chip">Outer Rim · 58.0 mm</span>
             </div>
+            <p class="hint hidden" id="mixtape-cd-ring">The songs always lie in a ring at the hub, so ring choice and size limits have no effect.</p>
             <div class="mixtape-zone-cards" id="mixtape-zone-cards" role="radiogroup" aria-label="Data Ring Placement">
               <button type="button" class="visual-card mixtape-zone-card active" data-zone="outer" role="radio" aria-checked="true">
                 <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
@@ -2402,6 +2403,24 @@
               <input type="checkbox" id="mixtape-include-playlist" checked />
               Include Playlist
             </label>
+          </div>
+          <p class="hint hidden" id="mixtape-cd-unused">A disc for CD players holds only the songs, so the guide, the playlist, the volume label and the folders have no effect.</p>
+
+          <!-- Songs as music tracks of a CD (audio_cd.py) -->
+          <div class="mixtape-dvd hidden" id="mixtape-cd">
+            <label class="checkbox-inline" id="mixtape-cd-label">
+              <input type="checkbox" role="switch" id="mixtape-cd-player" aria-describedby="mixtape-cd-help mixtape-cd-reason" />
+              <span>This disc plays in a CD player</span>
+            </label>
+            <p class="hint" id="mixtape-cd-help">Your songs become CD tracks, in the order you added them, and the picture goes outside them. The disc holds nothing else.</p>
+            <div class="mixtape-warn-banner hidden" id="mixtape-cd-reason" role="status"></div>
+            <div class="mixtape-dvd-options hidden" id="mixtape-cd-options" role="group" aria-label="Songs on the CD">
+              <p class="mixtape-cd-summary" id="mixtape-cd-summary" role="status"></p>
+              <ol class="mixtape-cd-tracks" id="mixtape-cd-tracks" aria-label="Tracks" tabindex="0"></ol>
+              <div class="mixtape-warn-banner hidden" id="mixtape-cd-warnings" role="status"></div>
+              <p class="hint" id="mixtape-cd-note"></p>
+              <p class="hint">Not tried in a real CD player yet. Burning needs a blank CD-R.</p>
+            </div>
           </div>
 
           <!-- DVD-Video copy of the audio and video files (dvd_video.py) -->
@@ -2462,7 +2481,7 @@
                 </div>
 
                 <dl class="mixtape-kpi-grid">
-                  <div class="mixtape-kpi">
+                  <div class="mixtape-kpi" id="mixtape-kpi-size-box">
                     <dt class="kpi-label">Mixtape Data</dt>
                     <dd id="mixtape-kpi-size">0 B</dd>
                   </div>
@@ -2471,7 +2490,7 @@
                     <dd id="mixtape-kpi-dvd">—</dd>
                   </div>
                   <div class="mixtape-kpi">
-                    <dt class="kpi-label">Data Ring</dt>
+                    <dt class="kpi-label" id="mixtape-kpi-data-title">Data Ring</dt>
                     <dd id="mixtape-kpi-data-mm">—</dd>
                   </div>
                   <div class="mixtape-kpi">
@@ -2479,10 +2498,10 @@
                     <dd id="mixtape-kpi-holo-mm">24.0–58.0 mm</dd>
                   </div>
                   <div class="mixtape-kpi">
-                    <dt class="kpi-label">Disc Files</dt>
+                    <dt class="kpi-label" id="mixtape-kpi-files-title">Disc Files</dt>
                     <dd id="mixtape-kpi-files">0</dd>
                   </div>
-                  <div class="mixtape-kpi">
+                  <div class="mixtape-kpi" id="mixtape-kpi-playtime-box">
                     <dt class="kpi-label">Room Left</dt>
                     <dd id="mixtape-kpi-playtime">—</dd>
                   </div>
@@ -3507,7 +3526,7 @@
             </label>
           </div>
           <p class="hint">Write-once discs are always asked, and so is a Burn PIN.</p>
-          <p class="hint hidden" id="burn-cd-speed-note">CD in the drive: these are its CD speeds, used until you reload and not saved as the default. CDs are always written with xorriso.</p>
+          <p class="hint hidden" id="burn-cd-speed-note">CD in the drive: these are its CD speeds, used until you reload and not saved as the default. CDs are written with xorriso, or with cdrdao when they have music tracks.</p>
           <div class="checks-row checks-grid">
             <div class="check-help-group hidden">
               <label class="checkbox-inline">
