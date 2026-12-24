@@ -81,7 +81,7 @@ The size sets the width of the picture. A wide photo can go bigger than Medium: 
 - The hub and the rim cut it, like the other large sizes.
 - The 3D effect is strongest at 12 and 6 o'clock. Toward 3 and 9 o'clock the tracks run up and down, so the views fade and that part looks flat. Keep the important part of the model in the upper or lower half.
 - It also works for BD-R and with vertical parallax.
-- It covers the [Mixtape](Mixtape.md) data ring. When Mixtape is on, the Mixtape switch on this tab is greyed out and says the widest Whole Disc picture that fits. For the inner zone no size fits, so switch the data ring to the outer zone or pick a 12 o'clock size.
+- With [Mixtape](Mixtape.md) files on the disc, the picture gets smaller so that it ends where the outer data ring starts. An inner data ring takes the middle of the picture.
 - You can still move it with **Custom** or by dragging, up to 40 mm each way.
 
 Under **Disc Tiling & Symmetry** you can repeat the picture:

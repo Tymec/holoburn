@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from PIL import Image, ImageOps
 
@@ -190,20 +191,192 @@ def hologram_reach(
     return near, far
 
 
-def widest_clear(
-    large: bool, move_x: float, move_y: float, fits: Any,
-    *, vertical: bool = False, bdr: bool = False, aspect: Optional[float] = None, full: bool = False,
-) -> Optional[float]:
-    """The largest width (whole mm, as the user gives it) whose picture's (nearest, farthest) reach passes `fits`,
-    with the rest of the layout unchanged; None when not even the smallest one does."""
-    def ok(w: float) -> bool:
-        return bool(fits(*hologram_reach(w, large, move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)))
+def placed_reach(
+    width: float, cx: float, cy: float, rotate: float, aspect: Optional[float], *, max_width: float = math.inf,
+) -> tuple[float, float]:
+    """(nearest, farthest) distance in mm from the disc centre of a picture fitted in a `width` mm square whose middle is
+    at (cx, cy), right and up, turned clockwise. `aspect` is width / height; None counts as square, which reaches the
+    farthest either way. Mirrors placedReach in static/parallax.js."""
+    box = max(15.0, min(max_width, width))
+    a = aspect or 1.0
+    half_w, half_h = box * min(1.0, a) / 2, box * min(1.0, 1 / a) / 2
+    t = math.radians(rotate)
+    x, y = -cx, -cy  # the disc centre as seen from the picture
+    x, y = x * math.cos(t) - y * math.sin(t), x * math.sin(t) + y * math.cos(t)
+    near = math.hypot(max(0.0, abs(x) - half_w), max(0.0, abs(y) - half_h))
+    return near, math.hypot(abs(x) + half_w, abs(y) + half_h)
 
-    top = 116 if large or full or bdr else 80
-    for w in range(top, 14, -1):
-        if ok(float(w)):
-            return float(w)
-    return None
+
+# ── Fitting a picture beside the Mixtape's data rings. Mirrored in static/parallax.js: change both together. ──
+
+# A picture over the disc centre needs at least this much free ring, mm, and no fitted picture is smaller than MIN_FIT_MM.
+MIN_FREE_MM = 10.0
+MIN_FIT_MM = 15
+OVERLAP_TOLERANCE_MM = 0.1  # the rings' radii are not known better than this
+
+
+@dataclass(frozen=True)
+class Space:
+    """The ring the data leaves free: from `lo` (0 without an inner data ring) to `hi` mm (`rim` without an outer one)."""
+
+    lo: float
+    hi: float
+    rim: float
+
+    @property
+    def outer(self) -> bool:
+        return self.hi < self.rim
+
+
+def free_space(bands: Sequence[dict[str, Any]], rim: float, *, estimated: bool = False) -> Space:
+    """What the layout's data rings leave. `estimated`: a DVD video's size is only known once it is made, so leave a bit
+    more room."""
+    lo, hi = 0.0, float(rim)
+    for b in bands:
+        r0, r1 = float(b["r0_mm"]), float(b["r1_mm"])
+        if r1 <= r0 + 0.02:
+            continue
+        slack = 0.3 + 0.03 * (r1 - r0) if estimated else 0.0
+        if b["zone"] == "inner":
+            lo = max(lo, r1 + slack)
+        else:
+            hi = min(hi, r0 - slack)
+    return Space(lo, hi, float(rim))
+
+
+def is_clear(reach: tuple[float, float], space: Space) -> bool:
+    near, far = reach
+    return near >= space.lo - OVERLAP_TOLERANCE_MM and (far <= space.hi + OVERLAP_TOLERANCE_MM or not space.outer)
+
+
+def cover_scale(far: float, space: Space) -> Optional[float]:
+    """How much smaller a picture over the disc centre gets so that it ends at the outer data ring as it ended at the
+    rim (its corners may lie under the ring). An inner data ring only makes its hole bigger. None: too little is left."""
+    if space.hi - max(space.lo, RING_INNER_MM) < MIN_FREE_MM:
+        return None
+    return min(1.0, space.hi / min(far, space.rim)) if space.outer else 1.0
+
+
+def fit_place(
+    asked: float, place: float, limits: tuple[float, float], reach: Callable[[float, float], tuple[float, float]], space: Space,
+) -> Optional[tuple[float, float]]:
+    """(width, place) of the largest picture, at most `asked` wide, that lies clear of the data when it may move nearer to
+    or farther from the hub; of two equal ones the least moved. `reach(width, place)` is where a picture then lies.
+    None when not even the smallest fits."""
+    near, far = reach(asked, place)
+    if is_clear((near, far), space):
+        return asked, place
+    # Where no data is, the picture may reach as far as it did, or up to the hub or the rim.
+    room = Space(space.lo or min(near, RING_INNER_MM), space.hi if space.outer else max(far, space.rim), math.inf)
+
+    def ok(w: float, p: float) -> bool:
+        return is_clear(reach(w, p), room)
+
+    best: Optional[tuple[float, float]] = None
+    top = math.floor(asked)
+    for k in range(321):
+        p = round(place + (k + 1) // 2 * (0.5 if k % 2 else -0.5), 2)
+        if not limits[0] <= p <= limits[1]:
+            continue
+        if ok(asked, p):
+            return asked, p
+        low = int(best[0]) + 1 if best else MIN_FIT_MM
+        if low > top or not ok(low, p):
+            continue
+        high = top
+        while low < high:
+            mid = (low + high + 1) // 2
+            low, high = (mid, high) if ok(mid, p) else (low, mid - 1)
+        best = float(low), p
+    return best
+
+
+def _down(n: float) -> float:
+    return math.floor(n * 100 + 1e-6) / 100
+
+
+def fit_hologram(
+    space: Space, width: float, large: bool, move_x: float, move_y: float, *,
+    limits: tuple[tuple[float, float], tuple[float, float]], vertical: bool = False, bdr: bool = False,
+    aspect: Optional[float] = None, full: bool = False,
+) -> Optional[tuple[float, float, float]]:
+    """(width, move_x, move_y) of the hologram that fits the space the data leaves, None when none does. `limits` are the
+    ranges of the two moves. A picture beside the hub stays whole; one over the disc centre keeps its place on a disc
+    that got smaller."""
+    def reach(w: float, x: float, y: float) -> tuple[float, float]:
+        return hologram_reach(w, large, x, y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)
+
+    near, far = reach(width, move_x, move_y)
+    if near <= 0:
+        s = cover_scale(far, space)
+        if s is None or s == 1:
+            return None if s is None else (width, move_x, move_y)
+        a = aspect or 1.0
+        # The size it really has: a tall picture is capped by its height.
+        x0, x1, y0, y1 = (disc_box(width_to_disc(width, a), large, 1 / a, 0, 0, full=full) if vertical
+                          else disc_box(width, large, a, 0, 0, bdr=bdr, full=full))
+        seen = y1 - y0 if vertical else x1 - x0
+        mid = 0.0 if full else 41.0
+        cx, cy = move_x + (mid if vertical else 0.0), move_y + (0.0 if vertical else mid)
+        x, y = cx * s - (mid if vertical else 0.0), cy * s - (0.0 if vertical else mid)
+        (xl, xh), (yl, yh) = limits
+        return _down(seen * s), round(_clamp(x, xl, xh), 2), round(_clamp(y, yl, yh), 2)
+    if vertical:
+        got = fit_place(width, move_x, limits[0], lambda w, p: reach(w, p, move_y), space)
+        return got and (got[0], got[1], move_y)
+    got = fit_place(width, move_y, limits[1], lambda w, p: reach(w, move_x, p), space)
+    return got and (got[0], move_x, got[1])
+
+
+def fit_placed(
+    space: Space, width: float, cx: float, cy: float, rotate: float, aspects: Sequence[Optional[float]], *,
+    cover: bool = False, max_width: float = math.inf,
+) -> Optional[tuple[float, float, float]]:
+    """fit_hologram for Tilt and 2D Art: (width, cx, cy) of pictures whose shared middle is at (cx, cy) mm from the disc
+    centre. `cover`: the picture is repeated over the whole disc."""
+    def reach(w: float, d: float) -> tuple[float, float]:
+        found = [placed_reach(w, ux * d, uy * d, rotate, a, max_width=max_width) for a in aspects]
+        return min(n for n, _ in found), max(f for _, f in found)
+
+    dist = math.hypot(cx, cy)
+    ux, uy = (cx / dist, cy / dist) if dist else (0.0, 1.0)
+    near, far = reach(width, dist)
+    if cover or near <= 0:
+        s = cover_scale(space.rim if cover else far, space)
+        if s is None or s == 1:
+            return None if s is None else (width, cx, cy)
+        return _down(min(width, max_width) * s), round(cx * s, 2), round(cy * s, 2)
+    got = fit_place(width, dist, (0.0, 60.0 + dist), reach, space)
+    if got is None or got[1] == dist:
+        return got and (got[0], cx, cy)
+    return got[0], round(ux * got[1], 2), round(uy * got[1], 2)
+
+
+def zoetrope_band(n: int, aspect: float, space: Optional[Space] = None) -> Optional[tuple[float, float]]:
+    """(inner, outer) radius in mm of the ring `n` frames of this width / height fill: the biggest frame that
+    fits its wedge. The frame is pushed outward so its inner edge (the narrowest part of the wedge) sets the
+    width, keeping it inside the 120 mm data band (24-58 mm) with a small margin and gap. With `space`, clear of the
+    Mixtape's data rings; None when the frames would get smaller than about a third."""
+    aspect = max(0.2, min(5.0, aspect))
+    c = 2.0 * math.tan(math.pi / n) * 0.88
+    r_in = 25.0
+
+    def height(r_out: float) -> float:
+        return min(r_out - r_in, c * r_out / (aspect + c))
+
+    whole = height(56.5)
+    if space is None or is_clear((56.5 - whole, math.hypot(56.5, whole * aspect / 2)), space):
+        return 56.5 - whole, 56.5
+    r_in = max(r_in, space.lo)
+    low, high = r_in, 56.5
+    if space.outer:
+        for _ in range(40):
+            mid = (low + high) / 2
+            low, high = (mid, high) if math.hypot(mid, height(mid) * aspect / 2) <= space.hi else (low, mid)
+    else:
+        low = 56.5
+    h = height(low)
+    return (low - h, low) if h >= 0.35 * whole else None
 
 
 def shared_aspect(paths: Sequence[Path], *, use_exif: bool = False) -> Optional[float]:

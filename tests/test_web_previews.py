@@ -54,7 +54,7 @@ check(art2dPreviewState.img === null, "cleared 2D art came back");
 
 def test_a_late_zoetrope_answer_is_dropped():
     run(IMAGES + TICKETS + r"""
-const zoeState = {}, ZOE_MAX_FRAMES = 120, drawZoetropeCanvas = () => {};
+const zoeState = {}, ZOE_MAX_FRAMES = 120, zoeSpaceKey = () => "", drawZoetropeCanvas = () => {};
 class FormData { get() { return "16"; } }
 const waiting = [];
 const fetch = () => { const d = deferred(); waiting.push(d); return d.promise; };
@@ -119,7 +119,7 @@ check(renders === 2, "renders: " + renders);
 def test_cd_art_is_laid_out_on_the_115_mm_square():
     run(r"""
 const pvTok = () => ({ light: false }), art2dPreviewState = {};
-const art2dLayout = () => ({ width: 100, moveX: 23, moveY: 0, rotate: 0, repeat: "none" });
+const art2dFittedLayout = () => ({ width: 100, moveX: 23, moveY: 0, rotate: 0, repeat: "none" });
 const isBdrPresetId = () => false;
 const seen = {};
 document.createElement = () => ({ getContext: () => ({ rotate() {},

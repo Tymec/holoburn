@@ -339,7 +339,10 @@ def test_default_tilt_placement_is_turned_too(api):
 
 def test_mixtape_check_uses_the_turned_placement(api, monkeypatch):
     seen = {}
-    monkeypatch.setattr(api.srv, "_prepare_mixtape_splice_spec", lambda *a, footprint=None, **k: seen.update(footprint) or None)
+    monkeypatch.setattr(api.srv, "_prepare_mixtape_splice_spec",
+                        lambda *a, **k: {"bands": [{"zone": "outer", "r0_mm": 57.0, "r1_mm": 58.0}], "rim_mm": 58.0, "volume_label": "X"})
+    monkeypatch.setattr(api.srv.parallax, "fit_hologram", lambda space, w, large, x, y, **k: seen.update(
+        width=w, large=large, move_x=x, move_y=y, **k) or (w, x, y))
     files = [("frame_files", png(corner_png(), f"f{i}.png")) for i in range(2)]
     build(api, "hologram", files, mode="frames", parallax_axis="vertical", width="30", move_x="4", move_y="9", mixtape_enabled="true")
     # The check gets the placement as the user sees it, plus the axis and the pictures' shape (40 x 20).
@@ -352,7 +355,8 @@ def mixtape_band(api, monkeypatch, r0):
     import mixtape
 
     real = mixtape.compute_mixtape_layout
-    monkeypatch.setattr(api.srv, "compute_mixtape_layout", lambda *a, **kw: {**real(*a, **kw), "data_band_mm": [r0, 58.0]})
+    monkeypatch.setattr(api.srv, "compute_mixtape_layout", lambda *a, **kw: {
+        **real(*a, **kw), "data_band_mm": [r0, 58.0], "bands": [{"zone": "outer", "r0_mm": r0, "r1_mm": 58.0}]})
 
 
 @pytest.mark.parametrize("data,files", [
@@ -366,10 +370,13 @@ def test_bd_r_photos_are_checked_with_their_own_shape(api, monkeypatch, data, fi
     r = api.post("/api/generate/hologram", data={"name": f"b-{uuid.uuid4().hex[:8]}", "preset": "bdr-25-htl",
                                                  "mixtape_enabled": "true", **data}, files=files)
     assert r.status_code == 200, r.text
-    mixtape_band(api, monkeypatch, 52.0)
+    assert "picture_fit" not in api.jobs[-1].meta
+    mixtape_band(api, monkeypatch, 48.0)
     r = api.post("/api/generate/hologram", data={"name": f"b-{uuid.uuid4().hex[:8]}", "preset": "bdr-25-htl",
                                                  "mixtape_enabled": "true", **data}, files=files)
-    assert r.status_code == 400 and "overlaps" in r.json()["detail"]
+    assert r.status_code == 200, r.text
+    fit = api.jobs[-1].meta["picture_fit"]
+    assert fit["asked"]["width"] == 26 and fit["used"] != fit["asked"]  # nearer to the hub, or smaller
 
 
 def test_test_patches_are_checked_at_the_engines_own_size(api, monkeypatch):

@@ -93,6 +93,12 @@ const HOLO_DEFAULT_WIDTH = 26;
 // How far a hologram's box may reach into the Mixtape ring (mm) before it counts as overlapping.
 const MIXTAPE_OVERLAP_TOLERANCE_MM = 0.1;
 
+// The ranges the server takes for the moves (gen_limits.hologram_moves): wider on BD-R than the form's own.
+const BDR_MOVE_LIMITS = [-120, 120];
+function holoServerLimits(v) {
+  return v.bdr ? { x: BDR_MOVE_LIMITS, y: BDR_MOVE_LIMITS } : holoMoveLimits(v);
+}
+
 // The largest upright picture that fits whole between the hub and the rim at 12 o'clock: { w, h, cy } in mm.
 // aspect is width / height on the disc. Mirrors parallax.py ring_box.
 const RING_INNER_MM = 24.5;
@@ -179,37 +185,143 @@ function holoReach(v, aspect) {
   return { near, far };
 }
 
-// The widest full-disc picture (whole mm, as the form gives it) whose holoReach passes `fits`, the rest of the
-// layout unchanged; null when not even the smallest does. Mirrors parallax.py widest_clear with full=True (the
-// server's _full_disc_mixtape_fix). A BD-R picture can be smaller than 15 mm, but a size that small is no fix.
-function holoFullDiscFit(v, aspect, fits) {
-  for (let w = 116; w >= 15; w--) {
-    if (fits(holoReach({ ...v, width: w, large: true, full_disc: true }, aspect))) return w;
-  }
-  return null;
-}
-
-// { near, far } of a Tilt picture: fitted in a `width` mm square, its middle at (move_x, 41 + move_y), turned
-// clockwise. aspect is width / height, null counts as square. Mirrors _tilt_reach in server.py.
-function tiltReach(v, aspect) {
-  const box = Math.max(15, Math.min(240, v.width));
+// { near, far } of a picture fitted in a `width` mm square, its middle at (cx, cy) mm from the disc centre, turned
+// clockwise. aspect is width / height, null counts as square. Mirrors parallax.py placed_reach.
+function placedReach(width, cx, cy, rotate, aspect, maxWidth = Infinity) {
+  const box = Math.max(15, Math.min(maxWidth, width));
   const a = aspect || 1;
   const halfW = (box * Math.min(1, a)) / 2, halfH = (box * Math.min(1, 1 / a)) / 2;
-  const t = (v.rotate * Math.PI) / 180;
-  const dx = -v.move_x, dy = -(41 + v.move_y);
-  const x = dx * Math.cos(t) - dy * Math.sin(t), y = dx * Math.sin(t) + dy * Math.cos(t);
+  const t = (rotate * Math.PI) / 180;
+  const x = -cx * Math.cos(t) + cy * Math.sin(t), y = -cx * Math.sin(t) - cy * Math.cos(t);
   return {
     near: Math.hypot(Math.max(0, Math.abs(x) - halfW), Math.max(0, Math.abs(y) - halfH)),
     far: Math.hypot(Math.abs(x) + halfW, Math.abs(y) + halfH),
   };
 }
 
-// { near, far } of the ring `n` zoetrope frames fill. Mirrors _zoetrope_band in server.py.
-function zoetropeReach(n, aspect) {
+// The same for a Tilt picture, whose moves count from 41 mm above the centre. Mirrors _tilt_reach in server.py.
+const TILT_MAX_WIDTH_MM = 240;
+const tiltReach = (v, aspect) => placedReach(v.width, v.move_x, 41 + v.move_y, v.rotate, aspect, TILT_MAX_WIDTH_MM);
+
+// ── Fitting a picture beside the Mixtape's data rings. Mirrors parallax.py: change both together. ──
+
+const MIN_FREE_MM = 10; // a picture over the disc centre needs at least this much free ring
+const MIN_FIT_MM = 15; // no fitted picture is smaller
+
+// The ring the data leaves free: { lo, hi, rim, outer }. bands = [{ zone, r0, r1 }]; estimated: a DVD video's size is
+// only known once it is made, so leave a bit more room.
+function freeSpace(bands, rim, estimated) {
+  let lo = 0, hi = rim;
+  for (const { zone, r0, r1 } of bands) {
+    if (r1 <= r0 + 0.02) continue;
+    const slack = estimated ? 0.3 + 0.03 * (r1 - r0) : 0;
+    if (zone === "inner") lo = Math.max(lo, r1 + slack);
+    else hi = Math.min(hi, r0 - slack);
+  }
+  return { lo, hi, rim, outer: hi < rim };
+}
+
+const isClear = (r, space) => r.near >= space.lo - MIXTAPE_OVERLAP_TOLERANCE_MM && (r.far <= space.hi + MIXTAPE_OVERLAP_TOLERANCE_MM || !space.outer);
+
+// How much smaller a picture over the disc centre gets so that it ends at the outer data ring as it ended at the rim
+// (its corners may lie under the ring). An inner data ring only makes its hole bigger. null: too little is left.
+function coverScale(far, space) {
+  if (space.hi - Math.max(space.lo, RING_INNER_MM) < MIN_FREE_MM) return null;
+  return space.outer ? Math.min(1, space.hi / Math.min(far, space.rim)) : 1;
+}
+
+// { width, place } of the largest picture, at most `asked` wide, that lies clear of the data when it may move nearer to
+// or farther from the hub; of two equal ones the least moved. null when not even the smallest fits.
+function fitPlace(asked, place, [min, max], reach, space) {
+  const { near, far } = reach(asked, place);
+  if (isClear({ near, far }, space)) return { width: asked, place };
+  const room = { lo: space.lo || Math.min(near, RING_INNER_MM), hi: space.outer ? space.hi : Math.max(far, space.rim), outer: true };
+  const ok = (w, p) => isClear(reach(w, p), room);
+  const top = Math.floor(asked);
+  let best = null;
+  for (let k = 0; k <= 320; k++) {
+    const p = Math.round((place + Math.floor((k + 1) / 2) * (k % 2 ? 0.5 : -0.5)) * 100) / 100;
+    if (p < min || p > max) continue;
+    if (ok(asked, p)) return { width: asked, place: p };
+    let low = best ? best.width + 1 : MIN_FIT_MM, high = top;
+    if (low > top || !ok(low, p)) continue;
+    while (low < high) {
+      const mid = Math.floor((low + high + 1) / 2);
+      if (ok(mid, p)) low = mid;
+      else high = mid - 1;
+    }
+    best = { width: low, place: p };
+  }
+  return best;
+}
+
+const downMm = (n) => Math.floor(n * 100 + 1e-6) / 100;
+const roundMm = (n) => Math.round(n * 100) / 100;
+
+// { width, move_x, move_y } of the hologram that fits the space the data leaves, null when none does. A picture beside
+// the hub stays whole; one over the disc centre keeps its place on a disc that got smaller.
+function fitHologram(space, v, aspect) {
+  const reach = (width, move_x, move_y) => holoReach({ ...v, width, move_x, move_y }, aspect);
+  const { width, move_x: mx, move_y: my, vertical } = v;
+  const lim = holoServerLimits(v);
+  const { near, far } = reach(width, mx, my);
+  if (near <= 0) {
+    const s = coverScale(far, space);
+    if (s === null || s === 1) return s === null ? null : { width, move_x: mx, move_y: my };
+    const a = aspect || 1;
+    // The size it really has: a tall picture is capped by its height.
+    const box = vertical ? engineBox(width / a, v.large, 1 / a, 0, 0, false, v.full_disc) : engineBox(width, v.large, a, 0, 0, !!v.bdr, v.full_disc);
+    const seen = vertical ? box.y1 - box.y0 : box.x1 - box.x0;
+    const midX = v.full_disc || !vertical ? 0 : 41, midY = v.full_disc || vertical ? 0 : 41;
+    const at = (n, mid, [lo, hi]) => roundMm(Math.max(lo, Math.min(hi, (n + mid) * s - mid)));
+    return { width: downMm(seen * s), move_x: at(mx, midX, lim.x), move_y: at(my, midY, lim.y) };
+  }
+  const got = vertical ? fitPlace(width, mx, lim.x, (w, p) => reach(w, p, my), space)
+    : fitPlace(width, my, lim.y, (w, p) => reach(w, mx, p), space);
+  return got && { width: got.width, move_x: vertical ? got.place : mx, move_y: vertical ? my : got.place };
+}
+
+// fitHologram for Tilt and 2D Art: { width, cx, cy } of pictures whose shared middle is at (cx, cy) mm from the disc
+// centre. cover: the picture is repeated over the whole disc.
+function fitPlaced(space, { width, cx, cy, rotate, aspects, cover = false, maxWidth = Infinity }) {
+  const dist = Math.hypot(cx, cy), ux = dist ? cx / dist : 0, uy = dist ? cy / dist : 1;
+  const reach = (w, d) => {
+    const all = aspects.map((a) => placedReach(w, ux * d, uy * d, rotate, a, maxWidth));
+    return { near: Math.min(...all.map((r) => r.near)), far: Math.max(...all.map((r) => r.far)) };
+  };
+  const { near, far } = reach(width, dist);
+  if (cover || near <= 0) {
+    const s = coverScale(cover ? space.rim : far, space);
+    if (s === null || s === 1) return s === null ? null : { width, cx, cy };
+    return { width: downMm(Math.min(width, maxWidth) * s), cx: roundMm(cx * s), cy: roundMm(cy * s) };
+  }
+  const got = fitPlace(width, dist, [0, 60 + dist], reach, space);
+  if (!got || got.place === dist) return got && { width: got.width, cx, cy };
+  return { width: got.width, cx: roundMm(ux * got.place), cy: roundMm(uy * got.place) };
+}
+
+// { near, far } of the ring `n` zoetrope frames fill; with `space`, fitted clear of the data rings (null when the frames
+// would get too small). Mirrors parallax.py zoetrope_band.
+function zoetropeReach(n, aspect, space = null) {
   const a = Math.max(0.2, Math.min(5, aspect || 1));
   const c = 2 * Math.tan(Math.PI / n) * 0.88;
-  const h = Math.min(56.5 - 25, (c * 56.5) / (a + c));
-  return { near: 56.5 - h, far: Math.hypot(56.5, (h * a) / 2) }; // far: the frames' outer corners
+  let rIn = 25;
+  const height = (r) => Math.min(r - rIn, (c * r) / (a + c));
+  const at = (r) => ({ near: r - height(r), far: Math.hypot(r, (height(r) * a) / 2) }); // far: the frames' outer corners
+  const whole = height(56.5), asked = at(56.5);
+  if (!space || isClear(asked, space)) return asked;
+  rIn = Math.max(rIn, space.lo);
+  let low = 56.5;
+  if (space.outer) {
+    let high = 56.5;
+    low = rIn;
+    for (let i = 0; i < 40; i++) {
+      const mid = (low + high) / 2;
+      if (at(mid).far <= space.hi) low = mid;
+      else high = mid;
+    }
+  }
+  return height(low) >= 0.35 * whole ? at(low) : null;
 }
 
 // The picture's width / height as viewed for the current form: 1 for a model, null when there is no picture yet or

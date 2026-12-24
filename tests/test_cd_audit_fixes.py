@@ -78,7 +78,8 @@ def build(monkeypatch):
 
     def spec(out_dir, out_iso, preset, name, **_):
         return {"out_dir": str(out_dir), "preset": preset, "volume_label": "MY_MIXTAPE", "zone": "outer",
-                "include_guide": False, "include_playlist": False, "hologram_name": name, "files": []}
+                "include_guide": False, "include_playlist": False, "hologram_name": name, "files": [],
+                "bands": [], "rim_mm": 58.0}
 
     monkeypatch.setattr(server, "_prepare_mixtape_splice_spec", spec)
     with TestClient(server.app) as c:

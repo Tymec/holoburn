@@ -14,7 +14,15 @@ Files need real space on the disc, and the hologram can't use that space. HoloBu
 
 - **Outer Rim**: one ring at the outer edge.
 - **Inner Hub Ring**: one ring starting at the hub, for a picture that has to reach the edge.
-- **Both Rings**: files in both, with the hologram between them. Whole files go to one ring or the other; a file is never cut in two. With no limits, the outer ring takes files up to half of the total and the inner ring takes the rest. The picture has to stay clear of both rings. A CD holds the files in one ring only.
+- **Both Rings**: files in both, with the hologram between them. Whole files go to one ring or the other; a file is never cut in two. With no limits, the outer ring takes files up to half of the total and the inner ring takes the rest. The picture goes between the rings. A CD holds the files in one ring only.
+
+A ring is only as wide as its files need. The rest of the disc is for the picture, and HoloBurn makes the picture fit by itself:
+
+- A picture beside the hub stays whole. It moves a little, or gets smaller when moving is not enough.
+- A picture over the middle of the disc gets smaller around the disc centre. An inner ring takes its middle.
+- Zoetrope frames get smaller and move between the rings.
+
+The previews show the picture as it will be on the disc, and the Mixtape switch on each design tab says what changed. Your own size stays in the form, so it comes back when you take files off. If there is too little room for any picture, the switch says so and the files are left out.
 
 **Outer ring limit** and **Inner ring limit** are the most MB of your files a ring may take. Leave them empty for no limit. If the files don't fit, HoloBurn says how much is over and stops; it never leaves a file out. The viewing guide and playlist (a few KB) don't count.
 
@@ -26,7 +34,7 @@ Under the limits the tab shows how much each ring holds without touching the pic
 2. Set the **Disc Volume Label**, up to 16 characters. This is the name a computer shows. On a DVD the disc ID is added behind it, and a computer shows only the first 16 characters of the two together (see [Disc ID](Disc-ID.md)).
 3. Check that **Add these files to new discs** is on. The first file you add turns it on. If you turn it off, adding more files leaves it off.
 4. Go to your design. The disc preview now shows the data ring.
-5. Make sure the picture doesn't touch the ring. If it does, HoloBurn switches the Mixtape off for that disc and tells you why. Move the picture towards the centre with a negative **Move Y**, such as `-2`, or make it smaller.
+5. The picture makes room for the ring by itself, and the switch on the tab says what changed.
 6. Generate and burn as usual.
 
 **Add these files to new discs stays on until you turn it off.** Turn it off when you are done. **Clear All** turns it off too.
@@ -118,5 +126,5 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 
 ## Limits
 
-- With several copies (**Copies Around Disc**), every copy has to stay clear of the data ring. They all reach equally far out, so the panel checks this the same way as for one picture.
+- With several copies (**Copies Around Disc**), all copies are made to fit the same way, because they all reach equally far out.
 - Without **Also play in a DVD player** it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.

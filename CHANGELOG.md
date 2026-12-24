@@ -17,6 +17,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **The picture makes room for your files by itself.** A Mixtape ring is only as wide as its files need, and the picture on the 3D Hologram, Tilt, 2D Art and Zoetrope tabs now gets the rest of the disc: it moves or gets smaller until it fits beside the files. Before, a picture that was too big turned the files off or stopped the build. The previews show the result, and your own size stays in the form.
 - **A whole album can go on the disc in one step.** Drop its folder on **Add an album** on the Mixtape tab. HoloBurn converts all songs to one bitrate that fits the disc, or keeps the original files, numbers them in album order, and puts the cover in the Asset Library for 2D Art. Over the REST API: `POST /api/mixtape/staging/album`.
 - **A backup can be restored in the app.** **Restore Backup** (Settings, Data & Backup) takes a .zip made with Download Backup, shows what would change, and restores your settings, batches and presets after you confirm. It first saves the current state in the `backups` folder. Over the REST API: `POST /api/backup/restore`, which only reports unless you send `dry_run=false`.
 - **Old batches can be archived.** **Archive Batch** in the batch editor takes a used-up spindle out of the batch lists. Its disc log stays, and **Restore** on the batch card brings it back. A new blank disc is never matched to an archived batch.
