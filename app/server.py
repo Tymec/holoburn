@@ -2748,6 +2748,8 @@ async def _run_job_steps(job: Job) -> None:
                 await asyncio.to_thread(_finish_cd_mixtape_rebuild, job)  # a CD rebuilt with a Mixtape: ID, swap, JSON (no-op for other jobs)
                 await asyncio.to_thread(_refresh_cd_mixtape_band, job)  # the engine's real ring (no-op for other jobs)
                 await asyncio.to_thread(_render_cd_preview, job)  # a CD build's disc preview (no-op for other jobs)
+                loop = asyncio.get_running_loop()
+                await asyncio.to_thread(_finish_audio_cd, job, lambda msg: loop.call_soon_threadsafe(job.emit, msg))  # music tracks (no-op for other jobs)
             vertical_cfg = (job.meta or {}).get("vertical_parallax")
             if rc == 0 and job.status != "cancelled" and vertical_cfg:
                 try:
@@ -6984,7 +6986,7 @@ async def generate_art2d(
     asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
     if space:
         fitted = parallax.fit_placed(space, width, move_x, move_y, rotate, [_viewed_aspect(img_p)], cover=repeat == "grid")
-        drawn_width, move_x, move_y = _fitted_or_400(fitted, space)
+        drawn_width, move_x, move_y = _fitted_or_400(fitted, space, mix_spec)
         drawn_gap, width = repeat_gap * drawn_width / width, drawn_width
         picture_fit = _picture_fit(asked, {"width": width, "move_x": move_x, "move_y": move_y}, space)
         if repeat != "grid":
@@ -7097,7 +7099,7 @@ async def generate_art2d(
         py_task = _bdr_art_task
     job = start_job(
         "generate-2d",
-        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else '2D DVD '}art{' + Mixtape' if mix_spec else ''} ISO: {slug}",
+        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else '2D DVD '}art{_mixtape_title(mix_spec)} ISO: {slug}",
         cmd,
         out_dir,
         uses_drive=False,
@@ -7121,7 +7123,7 @@ def _cd_build_plan(preset: str) -> dict[str, Any]:
         n = cd_build.cd_build_sectors(int(geo["sectors"]), cap if isinstance(cap, int) else None, preset)
     except cd_build.CdCapacityMismatch as exc:
         raise HTTPException(status_code=409, detail=str(exc))
-    return {"geo": geo, "sectors": n}
+    return {"geo": geo, "sectors": n, "capacity_sectors": cap if isinstance(cap, int) and cap > 0 else None}
 
 
 def _mixtape_missing(name: Any) -> str:
@@ -7214,7 +7216,48 @@ def _cd_job_meta(plan: dict[str, Any], preset: str, image: Path, data_dir: Path,
     return {"cd": {
         "preset": preset, "sectors": plan["sectors"], "geo": plan["geo"], "image": str(image), "data_dir": str(data_dir),
         "position": position, "label": label, "levels": levels,
+        **({"audio_cd": plan["audio_cd"]} if plan.get("audio_cd") else {}),
     }}
+
+
+def _stage_cd_songs(dest: Path, spec: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
+    """What _finish_audio_cd needs. The songs are hard links (else copies) in `dest`, so changing the Mixtape while the
+    disc is built does not change it."""
+    dest.mkdir(parents=True, exist_ok=True)
+    songs = []
+    for i, f in enumerate(spec["files"], 1):
+        src, target = Path(f["source_path"]), dest / f"{i:02d}{Path(f['name']).suffix.lower()}"
+        if not src.is_file():
+            raise HTTPException(status_code=409, detail=_mixtape_missing(f["name"]))
+        try:
+            os.link(src, target)
+        except OSError:
+            shutil.copy2(src, target)
+        songs.append(str(target))
+    return {"dir": str(dest), "songs": songs, "names": [f["name"] for f in spec["files"]], "album": spec["album"], "artist": spec["artist"],
+            "capacity_sectors": plan["capacity_sectors"], "picture_from_mm": spec["bands"][0]["r1_mm"]}
+
+
+def _finish_audio_cd(job: "Job", emit: Any) -> None:
+    """After a CD build for CD players: convert the songs and cut the picture track (audio_cd.make_audio_cd). A failure
+    fails the job, as a failed Mixtape splice does."""
+    cd = (job.meta or {}).get("cd")
+    info = cd.get("audio_cd") if isinstance(cd, dict) else None
+    if not info:
+        return
+    try:
+        if job.status == "cancelled":
+            return
+        iso = Path(job.meta["iso"])
+        marker = audio_cd.make_audio_cd(
+            iso.parent, iso, [Path(s) for s in info["songs"]], cd["geo"], names=info["names"], album=info["album"], artist=info["artist"],
+            capacity_sectors=info["capacity_sectors"], cancel=lambda: job.status == "cancelled", emit=emit,
+        )
+        if marker["picture_from_mm"] > info["picture_from_mm"]:
+            emit("[warning] The songs are longer than their files said, so the inner edge of the picture may be cut off.")
+        emit(f"[audio-cd] Ready: {len(marker['tracks'])} songs, {marker['minutes']:.1f} min, the picture starts at {marker['picture_from_mm']:.1f} mm.")
+    finally:
+        shutil.rmtree(info["dir"], ignore_errors=True)
 
 
 def _refresh_cd_mixtape_band(job: "Job") -> None:
@@ -7290,6 +7333,9 @@ def _cd_prepare(
     """Everything a CD job needs besides the picture: the plan, the data folder, the ring side and the meta fields."""
     plan = _cd_build_plan(preset)
     data_dir = up_dir / "cd-data"
+    if mix_spec and mix_spec.get("cd_player"):  # music tracks come after the build; the image itself holds no files
+        plan["audio_cd"] = _stage_cd_songs(up_dir / "cd-songs", mix_spec, plan)
+        mix_spec = None
     label = sanitize_volume_label(mix_spec["volume_label"] if mix_spec else slug, default="HOLOBURN")
     files = _stage_cd_data_dir(data_dir, mix_spec, label)
     position = str(mix_spec["zone"]) if mix_spec else "inner"
@@ -7769,7 +7815,7 @@ async def generate_zoetrope(
     space, picture_fit, frame_aspect = _mixtape_space(mix_spec), None, _frame_aspect(extracted)
     band = whole = parallax.zoetrope_band(len(extracted), frame_aspect)
     if space:
-        band = _fitted_or_400(parallax.zoetrope_band(len(extracted), frame_aspect, space), space)
+        band = _fitted_or_400(parallax.zoetrope_band(len(extracted), frame_aspect, space), space, mix_spec)
         if whole and band != whole:
             picture_fit = _picture_fit({"ring_mm": _mm(whole)}, {"ring_mm": _mm(band)}, space)
     disc_img = await asyncio.to_thread(
@@ -7883,7 +7929,7 @@ async def generate_zoetrope(
         py_task = _bdr_zoe_task
     job = start_job(
         "generate-zoetrope",
-        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else ''}Zoetrope{' + Mixtape' if mix_spec else ''} ISO ({len(extracted)} frames): {slug}",
+        f"Build {'CD ' if use_cd else 'BD-R 25GB ' if use_bdr else ''}Zoetrope{_mixtape_title(mix_spec)} ISO ({len(extracted)} frames): {slug}",
         cmd,
         out_dir,
         uses_drive=False,
@@ -12037,6 +12083,71 @@ def _dvd_problem(preset: str, iso_sectors: Optional[int] = None) -> Optional[str
     return DVD_PRESET_PROBLEM if sectors > dvd_video.MAX_SECTORS else None
 
 
+CD_PLAYER_APPLY_REFUSED = (
+    "Music for CD players can only be added while a disc is built. Build the disc again with this Mixtape turned on, "
+    "or turn CD player off to add the files as data."
+)
+
+
+def _cd_player_problem(preset: str, files: list[dict[str, Any]]) -> Optional[str]:
+    """Why "This disc plays in a CD player" can't be used here (None when it can)."""
+    if media_kinds.preset_media(preset, PRESETS_DIR) != "cd":
+        return audio_cd.PRESET_PROBLEM
+    if not audio_cd.tools_available():
+        return audio_cd.TOOLS_PROBLEM
+    return audio_cd.TREE_REFUSED if _has_tree(files) else None
+
+
+def _cd_player_album(preset: str, files: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """(the build plan, audio_cd.check_songs) of the staged files, in their order. HTTPException without a usable CD preset."""
+    plan = _cd_build_plan(preset)
+    paths = [(str(f.get("name") or ""), Path(f["source_path"]) if f.get("source_path") else _resolve_staged_file_path(f)) for f in files]
+    return plan, audio_cd.check_songs(
+        [(n, p) for n, p in paths if p], plan["geo"], image_sectors=plan["sectors"], capacity_sectors=plan["capacity_sectors"],
+    )
+
+
+def _cd_player_bands(plan: dict[str, Any], album: dict[str, Any]) -> list[dict[str, Any]]:
+    """The songs as an inner data ring. 0.1 mm of slack: a song's header is not exact."""
+    if album["picture_from_mm"] is None:
+        return []
+    return [{"zone": "inner", "r0_mm": round(plan["geo"]["r0"], 2), "r1_mm": round(album["picture_from_mm"] + 0.1, 2)}]
+
+
+def _cd_player_layout(preset: str, files: list[dict[str, Any]], plan: dict[str, Any], album: dict[str, Any]) -> dict[str, Any]:
+    """compute_mixtape_layout with the songs as music tracks instead of files."""
+    layout = compute_mixtape_layout(files, preset=preset, zone="inner", include_guide=False, presets_dir=PRESETS_DIR, iso_total_sectors=plan["sectors"])
+    n, r0, r1 = plan["sectors"], round(plan["geo"]["r0"], 2), round(plan["geo"]["r1"], 2)
+    bands = _cd_player_bands(plan, album)
+    edge = bands[0]["r1_mm"] if bands else r0
+    start = round(n * (1 - album["area_left"])) if bands else 0
+    for b in bands:
+        b.update(lba_start=0, lba_end=start - 1, bytes=layout["data_bytes"])
+    pct = round(100 * start / n, 2)
+    layout.update(
+        bands=bands, data_band_mm=[r0, edge], holo_band_mm=[edge, r1], data_width_mm=round(edge - r0, 2), holo_width_mm=round(r1 - edge, 2),
+        data_lba_range=[0, max(0, start - 1)], holo_lba_range=[start, n - 1], data_sectors=start, metadata_sectors=0,
+        free_hologram_sectors=n - start, free_hologram_bytes=(n - start) * SECTOR_SIZE, data_pct=pct, holo_pct=round(100 - pct, 2),
+        fits=not album["error"], overflow_bytes=0, limit_error=album["error"], low_holo_warning=r1 - edge < 10.0,
+    )
+    return layout
+
+
+def _cd_player_spec(out_dir: Path, out_iso: Path, preset: str, name: str, files: list[dict[str, Any]]) -> dict[str, Any]:
+    """The Mixtape spec of a CD with music tracks, or HTTPException with why it can't be built. Its guide, ring and size
+    limits do not count: the songs always lie at the hub."""
+    if problem := _cd_player_problem(preset, files):
+        raise HTTPException(status_code=400, detail=problem)
+    plan, album = _cd_player_album(preset, files)
+    if album["error"]:
+        raise HTTPException(status_code=400, detail=album["error"])
+    return {
+        "cd_player": True, "out_dir": str(out_dir), "out_iso": str(out_iso), "preset": preset, "zone": "inner", "files": files,
+        "volume_label": sanitize_volume_label(name, default="HOLOBURN"), "album": album["album"] or name, "artist": album["artist"],
+        "bands": _cd_player_bands(plan, album), "rim_mm": plan["geo"]["r1"],
+    }
+
+
 def _has_tree(files: list[dict[str, Any]]) -> bool:
     return any(f.get("path") for f in files)
 
@@ -12084,6 +12195,7 @@ def _default_mixtape_staging() -> dict[str, Any]:
         "include_guide": True,
         "include_playlist": True,  # Audio/playlist.m3u, made at build time when the Audio folder has 2+ MP3s
         "dvd_player": False,  # also write DVD-Video (dvd_video.py), so the disc plays in a DVD player
+        "cd_player": False,  # the songs become music tracks of a CD (audio_cd.py), so the disc plays in a CD player
         "tv": "pal",  # pal | ntsc
         "aspect": "16:9",  # 16:9 | 4:3
         "keep_originals": True,  # with dvd_player: keep the audio and video files for computers too
@@ -12094,6 +12206,7 @@ def _default_mixtape_staging() -> dict[str, Any]:
 
 def _normalize_dvd_settings(doc: dict[str, Any]) -> None:
     doc["dvd_player"] = bool(doc.get("dvd_player", False))
+    doc["cd_player"] = bool(doc.get("cd_player", False))
     doc["tv"] = doc.get("tv") if doc.get("tv") in dvd_video.TV else "pal"
     doc["aspect"] = doc.get("aspect") if doc.get("aspect") in dvd_video.ASPECTS else "16:9"
     doc["keep_originals"] = bool(doc.get("keep_originals", True))
@@ -12195,7 +12308,14 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
 def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     doc = _load_mixtape_staging()
     dvd_problem = _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)
-    layout = _mixtape_layout(
+    cd_problem = _cd_player_problem(preset, doc["files"])
+    album = None
+    if doc["cd_player"] and not cd_problem:
+        try:
+            plan, album = _cd_player_album(preset, doc["files"])
+        except HTTPException as exc:  # the batch's blank is too small for this preset
+            cd_problem = str(exc.detail)
+    layout = _cd_player_layout(preset, doc["files"], plan, album) if album else _mixtape_layout(
         doc["files"],
         dvd_player=doc["dvd_player"] and not dvd_problem,
         keep_originals=doc["keep_originals"],
@@ -12219,6 +12339,10 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
         "aspect": doc["aspect"],
         "keep_originals": doc["keep_originals"],
         "dvd_problem": dvd_problem,  # why dvd_player can't be used with this preset or server (null when it can)
+        "cd_player": doc["cd_player"],
+        "cd_problem": cd_problem,  # the same for cd_player
+        "cd_note": audio_cd.NOTE,
+        "audio_cd": album,  # audio_cd.check_songs, while cd_player is on and can be used (else null)
         "folders": list(MIXTAPE_FOLDERS),
         "files": doc["files"],
         "layout": layout,
@@ -12232,7 +12356,17 @@ def _mixtape_space(mix_spec: Optional[dict[str, Any]]) -> Optional[parallax.Spac
     return parallax.free_space(mix_spec["bands"], mix_spec["rim_mm"], estimated=bool(mix_spec.get("dvd_player")))
 
 
-def _fitted_or_400(fitted: Any, space: parallax.Space) -> Any:
+def _mixtape_title(mix_spec: Optional[dict[str, Any]]) -> str:
+    return "" if not mix_spec else " + Music" if mix_spec.get("cd_player") else " + Mixtape"
+
+
+def _fitted_or_400(fitted: Any, space: parallax.Space, mix_spec: Optional[dict[str, Any]] = None) -> Any:
+    if fitted is None and mix_spec and mix_spec.get("cd_player"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"The songs leave too little room for this picture: only {max(space.lo, parallax.RING_INNER_MM):.1f}-{space.hi:.1f} mm "
+            "from the disc centre is free. Remove songs.",
+        )
     if fitted is None:
         raise HTTPException(
             status_code=400,
@@ -12504,6 +12638,11 @@ def _prepare_mixtape_splice_spec(
                 **({"path": item["path"]} if item.get("path") else {}),
             }
         )
+
+    if doc["cd_player"]:
+        if force_enabled:  # into a finished ISO
+            raise HTTPException(status_code=409, detail=CD_PLAYER_APPLY_REFUSED)
+        return _cd_player_spec(out_dir, out_iso, preset, hologram_name, snapshot_files)
 
     if not snapshot_files and not include_guide:
         if force_enabled:
@@ -12790,12 +12929,17 @@ async def api_mixtape_update_config(
     tv: Optional[str] = Form(default=None),
     aspect: Optional[str] = Form(default=None),
     keep_originals: Optional[bool] = Form(default=None),
+    cd_player: Optional[bool] = Form(default=None),
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
     _check_dvd_options(tv, aspect)
     if dvd_player and (problem := _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)):
         raise HTTPException(status_code=400, detail=problem)
-    for key, value in (("dvd_player", dvd_player), ("tv", tv), ("aspect", aspect), ("keep_originals", keep_originals)):
+    if cd_player and (problem := _cd_player_problem(preset, doc["files"])):
+        raise HTTPException(status_code=400, detail=problem)
+    if cd_player or dvd_player:  # one disc is for one kind of player, so the other option goes off
+        doc["cd_player"] = doc["dvd_player"] = False
+    for key, value in (("dvd_player", dvd_player), ("cd_player", cd_player), ("tv", tv), ("aspect", aspect), ("keep_originals", keep_originals)):
         if value is not None:
             doc[key] = value
     for key, value in (("outer_max_mb", outer_max_mb), ("inner_max_mb", inner_max_mb)):
@@ -12923,6 +13067,8 @@ def _mixtape_free_bytes(preset: str, new_media: Any = None, largest: float = 1.0
     `new_media` is (is a video, seconds) of the file being converted: with "Also play in a DVD player" its DVD video
     takes room too."""
     doc = _load_mixtape_staging()
+    if doc["cd_player"] and not _cd_player_problem(preset, doc["files"]):
+        return 10**12  # music tracks: the minutes count, not the size of the files
     dvd_player = doc["dvd_player"] and not _dvd_problem(preset) and not _has_tree(doc["files"])
     keep = doc["keep_originals"]
     lay = _mixtape_layout(

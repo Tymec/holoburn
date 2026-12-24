@@ -10,6 +10,8 @@ outer part of a full-disc CD image, and `write_toc` writes the track list that c
 Image sector i is at disc address i, as on a plain data CD, so the picture stays where the engine drew it. The post-gap
 comes after the image: the blank must hold the image plus 150 sectors (`cd_build.cd_usable_sectors` leaves that room).
 
+`check_songs` says before anything is built whether the staged files make such a disc.
+
 `make_audio_cd` turns a finished CD output and its songs into such a disc: the output keeps its full-disc image, gets the
 files above in `audio-cd/`, and `audio_cd` in its meta.json says so. `burn_files` checks them again right before a burn.
 """
@@ -20,16 +22,19 @@ import json
 import math
 import os
 import shutil
+import threading
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 try:
+    from mixtape import categorize_filename
     from mixtape_media import AUDIO_TIMEOUT_S, Cancel, MediaCancelled, MediaError, _run_ffmpeg, probe
     from cd_build import ring_radius_mm
     from disc_id import new_id, read_id_from, stamp_iso, tail_state
 except ImportError:
+    from app.mixtape import categorize_filename
     from app.mixtape_media import AUDIO_TIMEOUT_S, Cancel, MediaCancelled, MediaError, _run_ffmpeg, probe
     from app.cd_build import ring_radius_mm
     from app.disc_id import new_id, read_id_from, stamp_iso, tail_state
@@ -50,6 +55,10 @@ MARKER = "audio_cd"  # the key in an output's meta.json
 FOLDER = "audio-cd"  # inside the output: trackNN.raw, picture.bin, disc.toc
 PICTURE_FILE = "picture.bin"
 TOC_FILE = "disc.toc"
+NOTE = "Very old CD players may play loud noise after the last song."
+PRESET_PROBLEM = "A disc that plays in a CD player needs a CD preset (not DVD or Blu-ray)."
+TOOLS_PROBLEM = "A disc that plays in a CD player needs ffmpeg, which this server does not have. Install it on the server that runs HoloBurn."
+TREE_REFUSED = "A disc for CD players cannot hold a folder tree. Turn CD player off, or remove the folder from the Mixtape."
 
 
 class AlbumError(MediaError):
@@ -102,6 +111,7 @@ def convert_song(
 
 def convert_songs(
     sources: Sequence[Path], out_dir: Path, *, names: Optional[Sequence[str]] = None, cancel: Cancel = None,
+    emit: Optional[Callable[[str], None]] = None,
 ) -> list[Track]:
     """The songs as `trackNN.raw` in out_dir, in the given order. `names` are the original file names, if the sources
     were renamed. A failure or a cancel removes what was made."""
@@ -113,6 +123,8 @@ def convert_songs(
             if cancel is not None and cancel():
                 raise MediaCancelled("Cancelled.")
             name = names[i] if names else None
+            if emit:
+                emit(f"[audio-cd] Song {i + 1} of {len(sources)}: {name or Path(src).name}")
             tracks.append(convert_song(Path(src), out_dir / f"track{i + 1:02d}.raw", source_name=name, cancel=cancel))
     except BaseException:
         for t in tracks:
@@ -169,6 +181,83 @@ def plan_album(
         "area_left": 1 - start / n,  # of the data ring: a CD's area grows evenly with the sector number
         "warnings": warnings,
     }
+
+
+def tools_available() -> bool:
+    return all(shutil.which(t) for t in ("ffmpeg", "ffprobe"))
+
+
+_SONGS: dict[tuple[str, int, int], Optional[dict[str, Any]]] = {}  # (path, size, mtime) -> what check_songs needs
+_SONGS_LOCK = threading.Lock()
+
+
+def _song_info(path: Path, name: str) -> Optional[dict[str, Any]]:
+    """{"seconds", "title", "artist", "album"} of a song, or None for a file that is no song. Cached."""
+    if categorize_filename(name) != "Audio":
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    key = (str(path), st.st_size, st.st_mtime_ns)
+    with _SONGS_LOCK:
+        if key in _SONGS:
+            return _SONGS[key]
+    found = None
+    try:
+        info = probe(path)
+        if info["has_audio"] and info.get("duration_s"):
+            tags = info.get("tags") or {}
+            found = {"seconds": float(info["duration_s"]), **{k: str(tags.get(k) or "") for k in ("title", "artist", "album")}}
+    except MediaError:
+        pass
+    with _SONGS_LOCK:
+        if len(_SONGS) > 2000:
+            _SONGS.clear()
+        _SONGS[key] = found
+    return found
+
+
+def _shared(values: Sequence[str]) -> str:
+    """The value every song has, or ""."""
+    return values[0] if values and len(set(values)) == 1 else ""
+
+
+def check_songs(
+    files: Sequence[tuple[str, Path]], geo: dict[str, float], *, image_sectors: int, capacity_sectors: Optional[int] = None,
+) -> dict[str, Any]:
+    """What these files (name, path) make as an audio CD, from the lengths in their headers: nothing is converted. "error"
+    is why they can't be one (None when they can), "not_songs" names the files that have to go. The radii are None until
+    the album fits. `album` and `artist` are "" when the songs' tags don't agree on one."""
+    infos = [(name, path, _song_info(path, name)) for name, path in files]
+    songs = [(name, path, info) for name, path, info in infos if info]
+    not_songs = [name for name, _, info in infos if not info]
+    tracks = [
+        Track(path, track_sectors(math.ceil(info["seconds"] * 44100) * 4), info["title"] or Path(name).stem, info["artist"])
+        for name, path, info in songs
+    ]
+    out: dict[str, Any] = {
+        "tracks": [
+            {"number": i, "title": t.title, "artist": t.artist, "minutes": t.minutes} for i, t in enumerate(tracks, 1)
+        ],
+        "track_count": len(tracks),
+        "minutes": sum(t.minutes for t in tracks),
+        "picture_from_mm": None, "ring_width_mm": None, "area_left": None,
+        "album": _shared([info["album"] for _, _, info in songs]),
+        "artist": _shared([t.artist for t in tracks]),
+        "not_songs": not_songs,
+        "warnings": [],
+        "error": None,
+    }
+    try:
+        if not_songs:
+            shown = ", ".join(f"'{n}'" for n in not_songs[:10]) + (f" and {len(not_songs) - 10} more" if len(not_songs) > 10 else "")
+            raise AlbumError(f"Only songs can go on a disc for CD players. Remove these files from the Mixtape, or turn CD player off: {shown}.")
+        plan = plan_album(tracks, geo, image_sectors=image_sectors, capacity_sectors=capacity_sectors)
+        out.update({k: plan[k] for k in ("picture_from_mm", "ring_width_mm", "area_left", "warnings")})
+    except AlbumError as exc:
+        out["error"] = str(exc)
+    return out
 
 
 # ───────────────────────── CD-2: picture track and TOC ─────────────────────────
@@ -301,11 +390,12 @@ def _write_atomic(path: Path, text: str) -> None:
 def make_audio_cd(
     out_dir: Path, iso: Path, songs: Sequence[Path], geo: dict[str, float], *, names: Optional[Sequence[str]] = None,
     album: str = "", artist: str = "", capacity_sectors: Optional[int] = None, cancel: Cancel = None,
+    emit: Optional[Callable[[str], None]] = None,
 ) -> dict[str, Any]:
     """Turn a finished CD output into an audio CD with a picture, and return the marker written to its meta.json (what
     plan_album says, plus album and artist). The image must be complete (its strip for the disc ID added back) and hold no
     Mixtape. It only changes in its disc ID, which is added if it has none, so that the cut picture has it too. `geo`,
-    `names` and `capacity_sectors` are as in plan_album and convert_songs. A failure or a cancel leaves the output a plain CD."""
+    `names` and `capacity_sectors` are as in plan_album and convert_songs; `emit` gets a line per step. A failure or a cancel leaves the output a plain CD."""
     _check_count(len(songs))
     meta_file = out_dir / "meta.json"
     try:
@@ -335,8 +425,10 @@ def make_audio_cd(
     work, final = out_dir / (FOLDER + ".part"), out_dir / FOLDER
     shutil.rmtree(work, ignore_errors=True)
     try:
-        tracks = convert_songs(songs, work, names=names, cancel=cancel)
+        tracks = convert_songs(songs, work, names=names, cancel=cancel, emit=emit)
         plan = plan_album(tracks, geo, image_sectors=sectors, capacity_sectors=capacity_sectors)
+        if emit:
+            emit(f"[audio-cd] Cutting the picture track, from {plan['picture_from_mm']:.1f} mm")
         cut_picture_track(iso, work / PICTURE_FILE, plan["picture_start"], cancel=cancel)
         if cancel is not None and cancel():
             raise MediaCancelled("Cancelled.")
