@@ -99,6 +99,16 @@ _EXT_TO_FOLDER: dict[str, str] = {
     ".splat": "3D",
 }
 
+# A file with a `path` keeps its own folder tree (a game or program folder). ISO 9660 stops at 8 levels; deeper trees
+# are written anyway (as mkisofs -D / xorriso do): Linux, Windows and 7-Zip read them, and use the Joliet names.
+MAX_TREE_LEVELS = 32
+MAX_TREE_PATH_BYTES = 255  # folder path + "/" + file name, UTF-8
+JOLIET_DIR_CHARS = 64
+JOLIET_FILE_CHARS = 62  # ";1" follows
+MAX_DIRECTORIES = 65535  # a path table holds a 16-bit parent number
+RESERVED_ROOT_DIRS = ("video_ts", "audio_ts")  # the DVD-Video set (dvd_video.py)
+_JOLIET_BAD = '/\\:*?"<>|'
+
 # DVD-R fallback geometry for a preset the loaders do not know (see _loaded_geometry)
 BUILTIN_DISC_GEOMETRY: dict[str, dict[str, Any]] = {
     "dvd-5-120mm": {
@@ -134,6 +144,40 @@ def normalize_folder(folder: Optional[str], fallback_filename: str = "") -> str:
     if fallback_filename:
         return categorize_filename(fallback_filename)
     return "Extras"
+
+
+def clean_tree_path(path: Any, filename: str = "") -> str:
+    """The folder path of a file from the disc root ("MyGame/data/maps"), "" for none. Backslashes become "/" and empty
+    and "." parts are dropped. Names are never changed: what the disc cannot hold raises ValueError. With `filename`,
+    the whole path of the file is held to MAX_TREE_PATH_BYTES."""
+    if path is None:
+        return ""
+    if not isinstance(path, str):
+        raise ValueError("A folder path must be text.")
+    if not path.strip():
+        return ""
+    shown = repr(path[:80])
+    text = path.replace("\\", "/")
+    if any(unicodedata.category(ch) in ("Cc", "Cs") for ch in text):
+        raise ValueError(f"The path {shown} has a control character.")
+    if text.startswith("/"):
+        raise ValueError(f"The path {shown} must be relative to the disc root, without a leading slash.")
+    parts = [p for p in text.split("/") if p not in ("", ".")]
+    for part in parts:
+        if part == "..":
+            raise ValueError(f"The path {shown} must not contain '..'.")
+        if not part.strip() or any(ch in _JOLIET_BAD or ord(ch) > 0xFFFF for ch in part):
+            raise ValueError(f"The path {shown} has a folder name a disc cannot hold: {part[:80]!r}.")
+        if len(part) > JOLIET_DIR_CHARS:
+            raise ValueError(f"The path {shown} has a folder name longer than {JOLIET_DIR_CHARS} characters.")
+    if len(parts) > MAX_TREE_LEVELS:
+        raise ValueError(f"The path {shown} is more than {MAX_TREE_LEVELS} folders deep.")
+    if parts and parts[0].lower() in RESERVED_ROOT_DIRS:
+        raise ValueError(f"'{parts[0]}' is kept for DVD video and cannot be used as a folder.")
+    clean = "/".join(parts)
+    if clean and len(f"{clean}/{filename}".encode("utf-8", "replace")) > MAX_TREE_PATH_BYTES:
+        raise ValueError(f"The path {shown} is longer than {MAX_TREE_PATH_BYTES} bytes with the file name.")
+    return clean
 
 
 def sanitize_volume_label(label: str, default: str = "HOLOBURN_MIXTAPE") -> str:
@@ -178,7 +222,9 @@ def _encode_joliet_str(text: str, byte_len: int) -> bytes:
     return out[:byte_len]
 
 
-def _sanitize_joliet_name(name: str, is_dir: bool = False, used: Optional[set[str]] = None) -> str:
+def _sanitize_joliet_name(
+    name: str, is_dir: bool = False, used: Optional[set[str]] = None, memo: Optional[dict[str, int]] = None
+) -> str:
     """Sanitize a filename for Joliet UCS-2 Level 3 (max 64 UCS-2 code units including ';1')."""
     clean = re.sub(r"[\x00-\x1f/\\:*?\"<>|]+", "_", (name or "file").strip())
     clean = clean.strip(". ") or ("DIR" if is_dir else "file")
@@ -195,7 +241,7 @@ def _sanitize_joliet_name(name: str, is_dir: bool = False, used: Optional[set[st
     if used is not None:
         base = clean
         key = clean.lower()
-        idx = 2
+        idx = memo.get(base, 2) if memo is not None else 2  # the suffixes below it are taken
         while key in used:
             suffix = f"_{idx}"
             if not is_dir and "." in base:
@@ -208,10 +254,87 @@ def _sanitize_joliet_name(name: str, is_dir: bool = False, used: Optional[set[st
             key = clean.lower()
             idx += 1
         used.add(key)
+        if memo is not None:
+            memo[base] = idx
     return clean
 
 
-def _sanitize_iso9660_name(name: str, is_dir: bool = False, used: Optional[set[str]] = None) -> str:
+def _tree_file_name(name: str, used: set[str], memo: dict[str, int], limit: int = JOLIET_FILE_CHARS) -> str:
+    """The Joliet name of a file in a folder tree: its own name (leading dots and spaces kept), changed only where the
+    disc cannot hold it, is too long, or is taken in its folder (ignoring case)."""
+    clean = "".join(
+        "_" if ch in _JOLIET_BAD or ord(ch) > 0xFFFF or unicodedata.category(ch) in ("Cc", "Cs") else ch for ch in name
+    )
+    if clean in ("", ".", ".."):
+        clean = "file"
+
+    def fit(suffix: str) -> str:
+        stem, dot, ext = clean.rpartition(".")
+        if not (dot and stem):
+            return clean[: limit - len(suffix)] + suffix
+        ext = "." + ext[:12]
+        return stem[: max(1, limit - len(ext) - len(suffix))] + suffix + ext
+
+    out = clean if len(clean) <= limit else fit("")
+    base, idx = out, memo.get(clean, 2)
+    while out.lower() in used:
+        out = fit(f"_{idx}")
+        idx += 1
+    if out != base:
+        memo[clean] = idx
+    used.add(out.lower())
+    return out
+
+
+# A CD's file system is written by the disc engine (HoloStudio3D), which cuts Joliet names shorter and renames ";".
+CD_DIR_CHARS = 60
+CD_FILE_CHARS = 58
+
+
+def cd_tree_names(files: list[dict[str, Any]], used: dict[str, set[str]]) -> tuple[list[Optional[tuple[str, str]]], list[dict[str, str]]]:
+    """Where each file with a "path" goes in a CD's data folder: (folder from the root, name) per file (None for a file
+    without a path), and the names that had to change. `used` gets the lower case names taken in each folder ("" is the
+    root), which must include the root folders of the files without a path before their files are placed."""
+
+    def clean(name: str) -> str:
+        return unicodedata.normalize("NFC", name).replace(";", "_")
+
+    known: dict[tuple[str, str], str] = {("", str(f["folder"]).lower()): str(f["folder"]) for f in files if not f.get("path")}
+    used.setdefault("", set()).update(name for _, name in known)
+    memo: dict[str, dict[str, int]] = {}
+    renamed: list[dict[str, str]] = []
+    reported: set[str] = set()
+    folders: dict[str, str] = {}
+    for f in files:
+        path = str(f.get("path") or "")
+        if not path or path in folders:
+            continue
+        at, parts = "", path.split("/")
+        for depth, part in enumerate(parts, 1):
+            key = (at, part.lower())
+            if key not in known:
+                known[key] = _tree_file_name(clean(part), used.setdefault(at, set()), memo.setdefault(at, {}), CD_DIR_CHARS)
+            disc = f"{at}/{known[key]}" if at else known[key]
+            given = "/".join(parts[:depth])
+            if known[key] != part and given not in reported:
+                reported.add(given)
+                renamed.append({"from": given, "to": disc})
+            at = disc
+        folders[path] = at
+
+    def place(f: dict[str, Any]) -> tuple[str, str]:
+        at, name = folders[str(f["path"])], str(f.get("name") or "file")
+        out = _tree_file_name(clean(name), used.setdefault(at, set()), memo.setdefault(at, {}), CD_FILE_CHARS)
+        if out != name:
+            renamed.append({"from": f"{f['path']}/{name}", "to": f"{at}/{out}"})
+        return at, out
+
+    return [place(f) if f.get("path") else None for f in files], renamed
+
+
+def _sanitize_iso9660_name(
+    name: str, is_dir: bool = False, used: Optional[set[str]] = None, memo: Optional[dict[str, int]] = None
+) -> str:
     """Sanitize a filename for ISO-9660 Level 2 (uppercase d-chars A-Z0-9_, max 31 chars)."""
     ascii_name = unicodedata.normalize("NFKD", name or "FILE").encode("ascii", "ignore").decode("ascii").upper()
     if is_dir:
@@ -229,7 +352,7 @@ def _sanitize_iso9660_name(name: str, is_dir: bool = False, used: Optional[set[s
             cand = stem[:28]
     if used is not None:
         orig = cand
-        idx = 2
+        idx = memo.get(orig, 2) if memo is not None else 2
         while cand in used:
             suffix = f"_{idx}"
             if not is_dir and "." in orig:
@@ -241,6 +364,8 @@ def _sanitize_iso9660_name(name: str, is_dir: bool = False, used: Optional[set[s
                 cand = f"{orig[:max(1, max_len - len(suffix))]}{suffix}"
             idx += 1
         used.add(cand)
+        if memo is not None:
+            memo[orig] = idx
     return cand
 
 
@@ -359,6 +484,7 @@ class MixtapeInputFile:
     file_id: str = ""
     generated: bool = False  # HoloBurn's own guide / playlist: not counted against the ring limits
     fixed_lba: Optional[int] = None  # placed by the caller (VIDEO_TS, see dvd_video.py): not ring placed, folder as is
+    path: str = ""  # its own folder path from the disc root (clean_tree_path); "" = in `folder`
 
     def resolved_size(self) -> int:
         if self.inline_bytes is not None:
@@ -579,7 +705,10 @@ def compute_mixtape_layout(
 
     `dvd` is the VIDEO_TS block of a disc that also plays in a DVD player (dvd_video.py): {"bytes", "meta_sectors",
     "tail_sectors"}. It lies at the rim (at the hub with zone "inner"), counts against that ring's limit, and `files`
-    are only the files beside it."""
+    are only the files beside it.
+
+    A file with a "path" keeps its own folder tree. `folders` counts only the files without one, and with a tree on the
+    disc metadata_sectors is measured from the real directories instead of estimated."""
     geo = disc_geometry_for_preset(preset, presets_dir=presets_dir, iso_total_sectors=iso_total_sectors)
     r_in = float(geo["r_inner_mm"])
     r_out = float(geo["r_outer_mm"])
@@ -595,11 +724,19 @@ def compute_mixtape_layout(
     for item in files:
         sz = max(0, int(item.get("size_bytes", 0)))
         folder = normalize_folder(item.get("folder"), item.get("name", ""))
-        folders_used.add(folder)
-        folder_stats[folder]["count"] += 1
-        folder_stats[folder]["bytes"] += sz
+        if not item.get("path"):
+            folders_used.add(folder)
+            folder_stats[folder]["count"] += 1
+            folder_stats[folder]["bytes"] += sz
         data_bytes += sz
         entries.append((folder, str(item.get("name") or ""), sz))
+
+    tree_meta, tree_error, renamed = 0, None, []
+    if any(item.get("path") for item in files):
+        try:
+            tree_meta, entries, renamed = _measure_tree(files, include_guide)
+        except ValueError as exc:
+            tree_error = str(exc)
 
     set_ring = "inner" if zone_norm == "inner" else "outer"
     set_bytes = int(dvd["bytes"]) if dvd else 0
@@ -611,7 +748,7 @@ def compute_mixtape_layout(
             set_error = f"The DVD video is about {set_bytes / 1e6:,.1f} MB, more than the {RING_NAMES[set_ring]} limit."
         limits[set_ring] = max(left, 1e-6)
     rings, limit_error = place_mixtape_files(entries, zone_norm, limits["outer"], limits["inner"])
-    limit_error = set_error or limit_error
+    limit_error = tree_error or set_error or limit_error
     if zone_norm == "both" and _cd_preset_geometry((preset or "").strip(), presets_dir) is not None:
         limit_error = CD_BOTH_RINGS
 
@@ -634,7 +771,7 @@ def compute_mixtape_layout(
         effective_data_bytes += set_bytes
     effective_data_sectors = ring_secs["outer"] + ring_secs["inner"]
 
-    meta_sectors = int(dvd["meta_sectors"]) if dvd else estimate_metadata_sectors(effective_file_count, len(folders_used))
+    meta_sectors = int(dvd["meta_sectors"]) if dvd else tree_meta or estimate_metadata_sectors(effective_file_count, len(folders_used))
     # Reserve at least 15% of sectors (or ~4mm radial band) for hologram readability guardrails
     # The last DISC_ID_SECTORS sectors (the disc ID, see disc_id.py) never hold a file.
     id_sectors = DISC_ID_SECTORS if carries_disc_id(total_sectors) else 0
@@ -708,6 +845,7 @@ def compute_mixtape_layout(
         "disc_id_sectors": id_sectors,
         "disc_id_lba_range": [total_sectors - id_sectors, total_sectors - 1] if id_sectors else None,
         **({"tail_sectors": tail_sectors} if dvd else {}),
+        **({"renamed": renamed} if renamed else {}),  # names of a folder tree that the disc cannot keep
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "data_width_mm": round(data_width_mm, 2),
@@ -897,6 +1035,182 @@ class _PlacedFile:
     extents: list[tuple[int, int]] = field(default_factory=list)  # list of (lba, byte_len)
 
 
+def _file_extent_chunks(size: int) -> list[int]:
+    """The extents of a file (multi-extent from 4 GiB)."""
+    if size == 0:
+        return [0]
+    chunks: list[int] = []
+    rem = size
+    while rem > 0:
+        c = min(rem, MAX_SINGLE_EXTENT_BYTES)
+        chunks.append(c)
+        rem -= c
+    return chunks
+
+
+def _new_dir(name: str, path: str, iso_name: str, parent: Optional[dict[str, Any]]) -> dict[str, Any]:
+    d: dict[str, Any] = {
+        "name": name,  # the Joliet name
+        "path": path,  # from the disc root, Joliet names
+        "iso_bytes": iso_name.encode("ascii"),
+        "jol_bytes": name.encode("utf-16-be"),
+        "subdirs": {},  # lower case name -> directory
+        "files": [],
+        "iso_used": set(), "jol_used": set(), "iso_memo": {}, "jol_memo": {},
+    }
+    d["parent"] = parent or d
+    return d
+
+
+def _child_dir(parent: dict[str, Any], name: str) -> dict[str, Any]:
+    """The folder `name` in `parent`, made if missing. Names that differ only in case are one folder."""
+    d = parent["subdirs"].get(name.lower())
+    if d is None:
+        iso = _sanitize_iso9660_name(name, is_dir=True, used=parent["iso_used"], memo=parent["iso_memo"])
+        d = _new_dir(name, f"{parent['path']}/{name}" if parent["path"] else name, iso, parent)
+        parent["subdirs"][name.lower()] = d
+        parent["jol_used"].add(name.lower())
+    return d
+
+
+def _build_tree(
+    inputs: list[MixtapeInputFile], extra_dirs: tuple[str, ...] = ()
+) -> tuple[dict[str, Any], list[_PlacedFile], list[dict[str, str]]]:
+    """Name every folder and file of the disc: (root directory, files in input order, renamed). `renamed` lists the
+    folders and files of a tree whose name on the disc differs from the given one, as paths from the disc root."""
+    paths = [clean_tree_path(i.path, i.name) for i in inputs]
+    has_tree = any(paths)
+
+    def flat_folder(inp: MixtapeInputFile) -> str:
+        return inp.folder if inp.folder in extra_dirs else normalize_folder(inp.folder, inp.name)
+
+    root = _new_dir("", "", "", None)
+    renamed: list[dict[str, str]] = []
+    # The canonical folders first. Beside a tree, HoloBurn's own guide and playlist join a folder the tree already has
+    # in another spelling, rather than making the tree's folder change its name.
+    used = set(extra_dirs) | {flat_folder(i) for i, p in zip(inputs, paths) if not p and not (has_tree and i.generated)}
+    for folder in MIXTAPE_FOLDERS + tuple(extra_dirs):
+        if folder in used:
+            _child_dir(root, folder)
+
+    node_of: dict[str, dict[str, Any]] = {}
+    changed: set[str] = set()
+    for path in paths:
+        if not path or path in node_of:
+            continue
+        node, parts = root, path.split("/")
+        for depth, part in enumerate(parts, 1):
+            node = _child_dir(node, part)
+            given = "/".join(parts[:depth])
+            if node["name"] != part and given not in changed:
+                changed.add(given)
+                renamed.append({"from": given, "to": node["path"]})
+        node_of[path] = node
+
+    placed: list[Optional[_PlacedFile]] = [None] * len(inputs)
+    order = range(len(inputs))
+    if has_tree:  # a clash of names: files without a path keep theirs, then the tree, then HoloBurn's own
+        order = sorted(order, key=lambda k: 2 if inputs[k].generated else 1 if paths[k] else 0)
+    for k in order:
+        inp, path = inputs[k], paths[k]
+        node = node_of[path] if path else _child_dir(root, flat_folder(inp))
+        iso_base = _sanitize_iso9660_name(inp.name, is_dir=False, used=node["iso_used"], memo=node["iso_memo"])
+        if path:
+            jol_base = _tree_file_name(inp.name, node["jol_used"], node["jol_memo"])
+            if jol_base != inp.name:
+                renamed.append({"from": f"{path}/{inp.name}", "to": f"{node['path']}/{jol_base}"})
+        else:
+            jol_base = _sanitize_joliet_name(inp.name, is_dir=False, used=node["jol_used"], memo=node["jol_memo"])
+        pf = _PlacedFile(
+            inp=inp,
+            folder=node["path"],
+            size=inp.resolved_size(),
+            iso_name=f"{iso_base};1",
+            joliet_name=f"{jol_base};1",
+            joliet_display=jol_base,
+        )
+        node["files"].append(pf)
+        placed[k] = pf
+    return root, [pf for pf in placed if pf is not None], renamed
+
+
+def _breadth_first(root: dict[str, Any], kind: str) -> list[tuple[dict[str, Any], int]]:
+    """(directory, parent's number) in path table order (ECMA-119 6.9.1): by level, parent number, then name. `kind` is
+    "iso" or "jol": the two file systems sort names differently."""
+    out = [(root, 1)]
+    i = 0
+    while i < len(out):
+        out.extend((d, i + 1) for d in sorted(out[i][0]["subdirs"].values(), key=lambda d: d[f"{kind}_bytes"]))
+        i += 1
+    if len(out) > MAX_DIRECTORIES:
+        raise ValueError(f"Too many folders for one disc (more than {MAX_DIRECTORIES:,}).")
+    return out
+
+
+def _directory_bytes(node: dict[str, Any], kind: str, dt_bytes: bytes) -> bytes:
+    """A directory's extent. Its length does not depend on any LBA or size in it, so it is measured by building it
+    before those are known."""
+    lba, size = f"{kind}_lba", f"{kind}_size"
+
+    def record(file_id: bytes, d: dict[str, Any]) -> bytes:
+        return _build_dir_record(file_id, d.get(lba, 0), d.get(size, SECTOR_SIZE), dt_bytes, 0x02)
+
+    entries: list[tuple[bytes, list[bytes]]] = [(d[f"{kind}_bytes"], [record(d[f"{kind}_bytes"], d)]) for d in node["subdirs"].values()]
+    for pf in node["files"]:
+        fb = pf.joliet_name.encode("utf-16-be") if kind == "jol" else pf.iso_name.encode("ascii")
+        extents = pf.extents or [(0, c) for c in _file_extent_chunks(pf.size)]
+        entries.append((fb, [
+            _build_dir_record(fb, at, clen, dt_bytes, 0x80 if i < len(extents) - 1 else 0x00)
+            for i, (at, clen) in enumerate(extents)
+        ]))
+    entries.sort(key=lambda e: e[0])
+    recs = [record(b"\x00", node), record(b"\x01", node["parent"])]
+    for _, crecs in entries:
+        recs.extend(crecs)
+    return _pack_directory_sectors(recs)
+
+
+def _place_directories(root: dict[str, Any], meta_start: int, dt_bytes: bytes) -> dict[str, Any]:
+    """Give the path tables and directories their sectors: L and M path tables (ISO 9660, then Joliet), the ISO
+    directories, the Joliet directories. "end" is the first sector after them."""
+    dirs = {kind: _breadth_first(root, kind) for kind in ("iso", "jol")}
+    out: dict[str, Any] = {"dirs": dirs}
+    cursor = meta_start
+    for kind in ("iso", "jol"):
+        table = _build_path_table([(b"\x00", 0, 1)] + [(d[f"{kind}_bytes"], 0, n) for d, n in dirs[kind][1:]], False)
+        secs = _sectors_for_bytes(len(table))
+        out[f"{kind}_l_lba"], out[f"{kind}_m_lba"] = cursor, cursor + secs
+        cursor += 2 * secs
+    for kind in ("iso", "jol"):
+        for d, _ in dirs[kind]:
+            d[f"{kind}_size"] = len(_directory_bytes(d, kind, dt_bytes))
+        for d, _ in dirs[kind]:
+            d[f"{kind}_lba"] = cursor
+            cursor += d[f"{kind}_size"] // SECTOR_SIZE
+    out["end"] = cursor
+    return out
+
+
+def _measure_tree(files: list[dict[str, Any]], include_guide: bool) -> tuple[int, list[tuple[str, str, int]], list[dict[str, str]]]:
+    """For a disc with a folder tree: its metadata sectors, from the real names (a dry build, with the guide and a
+    playlist, so it is never less than the written disc needs), the (folder, name, bytes) of each file as the builder
+    passes it to place_mixtape_files, and the names that change."""
+    dry = [
+        MixtapeInputFile(
+            folder=str(f.get("folder") or ""), name=str(f.get("name") or ""), path=str(f.get("path") or ""),
+            size_bytes=max(0, int(f.get("size_bytes", 0))),
+        )
+        for f in files
+    ]
+    if include_guide:
+        dry.append(MixtapeInputFile(folder="Extras", name="HOLOGRAM-GUIDE.txt", size_bytes=4096, generated=True))
+    if any(not d.path and normalize_folder(d.folder, d.name) == "Audio" for d in dry):
+        dry.append(MixtapeInputFile(folder="Audio", name="playlist.m3u", size_bytes=4096, generated=True))
+    root, placed, renamed = _build_tree(dry)
+    end = _place_directories(root, 19, _dr_datetime(datetime.now(timezone.utc)))["end"]
+    return end, [(pf.folder, pf.inp.name, pf.size) for pf in placed[: len(files)]], renamed
+
+
 def build_iso_filesystem_plan(
     inputs: list[MixtapeInputFile],
     total_sectors: int,
@@ -922,139 +1236,11 @@ def build_iso_filesystem_plan(
     dt_bytes = _dr_datetime(now_dt)
     zone_norm = normalize_zone(zone)
 
-    # Group non-empty folders and assign unique ISO-9660 + Joliet names per folder
-    def _folder_of(inp: MixtapeInputFile) -> str:
-        return inp.folder if inp.folder in extra_dirs else normalize_folder(inp.folder, inp.name)
+    root, all_files, renamed = _build_tree(inputs, tuple(extra_dirs))
 
-    by_folder: dict[str, list[_PlacedFile]] = {d: [] for d in extra_dirs}
-    for inp in inputs:
-        by_folder.setdefault(_folder_of(inp), [])
-
-    folder_iso_used: set[str] = set()
-    folder_jol_used: set[str] = set()
-    folder_meta: dict[str, dict[str, Any]] = {}
-    for folder in MIXTAPE_FOLDERS + tuple(extra_dirs):
-        if folder not in by_folder:
-            continue
-        iso_d = _sanitize_iso9660_name(folder, is_dir=True, used=folder_iso_used)
-        jol_d = _sanitize_joliet_name(folder, is_dir=True, used=folder_jol_used)
-        folder_meta[folder] = {
-            "name": folder,
-            "iso_name": iso_d,
-            "iso_bytes": iso_d.encode("ascii"),
-            "joliet_name": jol_d,
-            "joliet_bytes": jol_d.encode("utf-16-be"),
-            "files": [],
-        }
-
-    # Populate files per folder with deduplicated ISO-9660 & Joliet names
-    per_folder_iso_used: dict[str, set[str]] = {f: set() for f in folder_meta}
-    per_folder_jol_used: dict[str, set[str]] = {f: set() for f in folder_meta}
-    all_files: list[_PlacedFile] = []
-    for inp in inputs:
-        folder = _folder_of(inp)
-        iso_base = _sanitize_iso9660_name(inp.name, is_dir=False, used=per_folder_iso_used[folder])
-        jol_base = _sanitize_joliet_name(inp.name, is_dir=False, used=per_folder_jol_used[folder])
-        pf = _PlacedFile(
-            inp=inp,
-            folder=folder,
-            size=inp.resolved_size(),
-            iso_name=f"{iso_base};1",
-            joliet_name=f"{jol_base};1",
-            joliet_display=jol_base,
-        )
-        folder_meta[folder]["files"].append(pf)
-        all_files.append(pf)
-
-    # Sort folders in strict ECMA-119 order (separate orders for ISO-9660 and Joliet)
-    iso_folders = sorted(folder_meta.values(), key=lambda d: d["iso_bytes"])
-    jol_folders = sorted(folder_meta.values(), key=lambda d: d["joliet_bytes"])
-
-    # Helper to compute extent count for a file (multi-extent if >= 4 GiB)
-    def _file_extent_chunks(size: int) -> list[int]:
-        if size == 0:
-            return [0]
-        chunks: list[int] = []
-        rem = size
-        while rem > 0:
-            c = min(rem, MAX_SINGLE_EXTENT_BYTES)
-            chunks.append(c)
-            rem -= c
-        return chunks
-
-    # Pass 1: Determine exact directory sizes (sector counts) using dummy LBAs (size doesn't depend on LBA!)
-    def _measure_dir_size(
-        is_joliet: bool,
-        subdirs: list[dict[str, Any]],
-        files_in_dir: list[_PlacedFile],
-    ) -> int:
-        recs = [
-            _build_dir_record(b"\x00", 0, SECTOR_SIZE, dt_bytes, 0x02),
-            _build_dir_record(b"\x01", 0, SECTOR_SIZE, dt_bytes, 0x02),
-        ]
-        if is_joliet:
-            entries: list[tuple[bytes, list[bytes]]] = []
-            for d in subdirs:
-                entries.append((d["joliet_bytes"], [_build_dir_record(d["joliet_bytes"], 0, SECTOR_SIZE, dt_bytes, 0x02)]))
-            for pf in files_in_dir:
-                fb = pf.joliet_name.encode("utf-16-be")
-                chunks = _file_extent_chunks(pf.size)
-                crecs = [_build_dir_record(fb, 0, c, dt_bytes, 0x80 if i < len(chunks) - 1 else 0x00) for i, c in enumerate(chunks)]
-                entries.append((fb, crecs))
-            entries.sort(key=lambda e: e[0])
-            for _, crecs in entries:
-                recs.extend(crecs)
-        else:
-            entries = []
-            for d in subdirs:
-                entries.append((d["iso_bytes"], [_build_dir_record(d["iso_bytes"], 0, SECTOR_SIZE, dt_bytes, 0x02)]))
-            for pf in files_in_dir:
-                fb = pf.iso_name.encode("ascii")
-                chunks = _file_extent_chunks(pf.size)
-                crecs = [_build_dir_record(fb, 0, c, dt_bytes, 0x80 if i < len(chunks) - 1 else 0x00) for i, c in enumerate(chunks)]
-                entries.append((fb, crecs))
-            entries.sort(key=lambda e: e[0])
-            for _, crecs in entries:
-                recs.extend(crecs)
-        return len(_pack_directory_sectors(recs))
-
-    iso_root_size = _measure_dir_size(False, iso_folders, [])
-    jol_root_size = _measure_dir_size(True, jol_folders, [])
-    for d in iso_folders:
-        d["iso_size"] = _measure_dir_size(False, [], d["files"])
-    for d in jol_folders:
-        d["jol_size"] = _measure_dir_size(True, [], d["files"])
-
-    # Measure path tables
-    iso_pt_size = len(_build_path_table([(b"\x00", 0, 1)] + [(d["iso_bytes"], 0, 1) for d in iso_folders], False))
-    jol_pt_size = len(_build_path_table([(b"\x00", 0, 1)] + [(d["joliet_bytes"], 0, 1) for d in jol_folders], False))
-    iso_pt_secs = _sectors_for_bytes(iso_pt_size)
-    jol_pt_secs = _sectors_for_bytes(jol_pt_size)
-
-    # Assign metadata LBAs sequentially starting at LBA 19 (after 0..15 System, 16 PVD, 17 SVD, 18 VDST)
-    cursor = meta_start
-    iso_l_pt_lba = cursor
-    cursor += iso_pt_secs
-    iso_m_pt_lba = cursor
-    cursor += iso_pt_secs
-    jol_l_pt_lba = cursor
-    cursor += jol_pt_secs
-    jol_m_pt_lba = cursor
-    cursor += jol_pt_secs
-
-    iso_root_lba = cursor
-    cursor += iso_root_size // SECTOR_SIZE
-    for d in iso_folders:
-        d["iso_lba"] = cursor
-        cursor += d["iso_size"] // SECTOR_SIZE
-
-    jol_root_lba = cursor
-    cursor += jol_root_size // SECTOR_SIZE
-    for d in jol_folders:
-        d["jol_lba"] = cursor
-        cursor += d["jol_size"] // SECTOR_SIZE
-
-    meta_sectors = cursor  # LBA 0 .. meta_sectors - 1
+    # Path tables and directories from LBA 19 (after 0..15 System, 16 PVD, 17 SVD, 18 VDST)
+    placed = _place_directories(root, meta_start, dt_bytes)
+    meta_sectors = placed["end"]  # LBA 0 .. meta_sectors - 1
 
     # Align Mixtape data band to 32-sector (64 KiB) RUB cluster boundary on BD-R ISOs
     eff_align = max(1, int(cluster_align))
@@ -1119,53 +1305,17 @@ def build_iso_filesystem_plan(
                 pf.extents.append((lba, c))
                 lba += _sectors_for_bytes(c)
 
-    # Pass 2: Serialize final metadata sectors (LBA 0 .. meta_sectors - 1)
-    def _serialize_dir(
-        is_joliet: bool,
-        self_lba: int,
-        self_size: int,
-        parent_lba: int,
-        parent_size: int,
-        subdirs: list[dict[str, Any]],
-        files_in_dir: list[_PlacedFile],
-    ) -> bytes:
-        recs = [
-            _build_dir_record(b"\x00", self_lba, self_size, dt_bytes, 0x02),
-            _build_dir_record(b"\x01", parent_lba, parent_size, dt_bytes, 0x02),
-        ]
-        entries: list[tuple[bytes, list[bytes]]] = []
-        if is_joliet:
-            for d in subdirs:
-                entries.append((d["joliet_bytes"], [_build_dir_record(d["joliet_bytes"], d["jol_lba"], d["jol_size"], dt_bytes, 0x02)]))
-            for pf in files_in_dir:
-                fb = pf.joliet_name.encode("utf-16-be")
-                crecs = [
-                    _build_dir_record(fb, lba, clen, dt_bytes, 0x80 if i < len(pf.extents) - 1 else 0x00)
-                    for i, (lba, clen) in enumerate(pf.extents)
-                ]
-                entries.append((fb, crecs))
-        else:
-            for d in subdirs:
-                entries.append((d["iso_bytes"], [_build_dir_record(d["iso_bytes"], d["iso_lba"], d["iso_size"], dt_bytes, 0x02)]))
-            for pf in files_in_dir:
-                fb = pf.iso_name.encode("ascii")
-                crecs = [
-                    _build_dir_record(fb, lba, clen, dt_bytes, 0x80 if i < len(pf.extents) - 1 else 0x00)
-                    for i, (lba, clen) in enumerate(pf.extents)
-                ]
-                entries.append((fb, crecs))
-        entries.sort(key=lambda e: e[0])
-        for _, crecs in entries:
-            recs.extend(crecs)
-        return _pack_directory_sectors(recs)
+    # Serialize the final metadata sectors (LBA 0 .. meta_sectors - 1)
+    tables: dict[str, tuple[bytes, bytes]] = {}
+    for kind in ("iso", "jol"):
+        rows = [(b"\x00", root[f"{kind}_lba"], 1)] + [(d[f"{kind}_bytes"], d[f"{kind}_lba"], n) for d, n in placed["dirs"][kind][1:]]
+        tables[kind] = (_build_path_table(rows, False), _build_path_table(rows, True))
+    (iso_l_pt, iso_m_pt), (jol_l_pt, jol_m_pt) = tables["iso"], tables["jol"]
+    iso_l_pt_lba, iso_m_pt_lba = placed["iso_l_lba"], placed["iso_m_lba"]
+    jol_l_pt_lba, jol_m_pt_lba = placed["jol_l_lba"], placed["jol_m_lba"]
 
-    iso_l_pt = _build_path_table([(b"\x00", iso_root_lba, 1)] + [(d["iso_bytes"], d["iso_lba"], 1) for d in iso_folders], False)
-    iso_m_pt = _build_path_table([(b"\x00", iso_root_lba, 1)] + [(d["iso_bytes"], d["iso_lba"], 1) for d in iso_folders], True)
-    jol_l_pt = _build_path_table([(b"\x00", jol_root_lba, 1)] + [(d["joliet_bytes"], d["jol_lba"], 1) for d in jol_folders], False)
-    jol_m_pt = _build_path_table([(b"\x00", jol_root_lba, 1)] + [(d["joliet_bytes"], d["jol_lba"], 1) for d in jol_folders], True)
-
-    iso_root_rec = _build_dir_record(b"\x00", iso_root_lba, iso_root_size, dt_bytes, 0x02)
-    jol_root_rec = _build_dir_record(b"\x00", jol_root_lba, jol_root_size, dt_bytes, 0x02)
+    iso_root_rec = _build_dir_record(b"\x00", root["iso_lba"], root["iso_size"], dt_bytes, 0x02)
+    jol_root_rec = _build_dir_record(b"\x00", root["jol_lba"], root["jol_size"], dt_bytes, 0x02)
 
     pvd = _build_volume_descriptor(
         vd_type=1,
@@ -1202,13 +1352,9 @@ def build_iso_filesystem_plan(
     meta_blob.extend(_pad_to_sector(jol_l_pt))
     meta_blob.extend(_pad_to_sector(jol_m_pt))
 
-    meta_blob.extend(_serialize_dir(False, iso_root_lba, iso_root_size, iso_root_lba, iso_root_size, iso_folders, []))
-    for d in iso_folders:
-        meta_blob.extend(_serialize_dir(False, d["iso_lba"], d["iso_size"], iso_root_lba, iso_root_size, [], d["files"]))
-
-    meta_blob.extend(_serialize_dir(True, jol_root_lba, jol_root_size, jol_root_lba, jol_root_size, jol_folders, []))
-    for d in jol_folders:
-        meta_blob.extend(_serialize_dir(True, d["jol_lba"], d["jol_size"], jol_root_lba, jol_root_size, [], d["files"]))
+    for kind in ("iso", "jol"):
+        for d, _ in placed["dirs"][kind]:
+            meta_blob.extend(_directory_bytes(d, kind, dt_bytes))
 
     assert len(meta_blob) == meta_sectors * SECTOR_SIZE, (
         f"Metadata size mismatch: {len(meta_blob)} != {meta_sectors * SECTOR_SIZE}"
@@ -1228,7 +1374,8 @@ def build_iso_filesystem_plan(
         "bands": bands,
         "reserved_tail_sectors": reserve,
         "placed_files": all_files,
-        "folders": [d["name"] for d in jol_folders],
+        "folders": [d["name"] for d, _ in placed["dirs"]["jol"][1 : 1 + len(root["subdirs"])]],
+        "renamed": renamed,
     }
 
 
@@ -1413,6 +1560,11 @@ def splice_mixtape_into_iso(
     holo_r0 = lba_to_radius_mm(plan["holo_start_lba"], r_in, r_out, total_sectors)
     holo_r1 = lba_to_radius_mm(plan["holo_end_lba"] + 1, r_in, r_out, total_sectors)
 
+    if renamed := plan.get("renamed"):
+        emit(
+            f"[warning] {len(renamed)} name(s) of the folder tree had to change, so a program looking for them may fail: "
+            + ", ".join(f"'{r['from']}' -> '{r['to']}'" for r in renamed[:5]) + (" ..." if len(renamed) > 5 else "")
+        )
     total_data_bytes = sum(pf.size for pf in plan["placed_files"])
     emit(
         f"[mixtape] Splicing {len(plan['placed_files'])} file(s) ({total_data_bytes / (1024 * 1024):.2f} MiB) "
@@ -1590,6 +1742,7 @@ def _write_plan(
 
         # 2. Stream each file into its allocated LBA extents
         chunk_buf_size = 4 * 1024 * 1024
+        log_every = 100 if len(plan["placed_files"]) > 500 else 5
         for idx, pf in enumerate(plan["placed_files"], 1):
             stop_if_cancelled()
             start_lba = pf.extents[0][0]
@@ -1629,7 +1782,7 @@ def _write_plan(
                     "sectors": sec_cnt,
                 }
             )
-            if idx == len(plan["placed_files"]) or idx % 5 == 0:
+            if idx == len(plan["placed_files"]) or idx % log_every == 0:
                 emit(f"[mixtape] Wrote {idx}/{len(plan['placed_files'])}: /{pf.folder}/{pf.joliet_display} ({pf.size:,} B @ LBA {start_lba:,})")
 
         iso_f.flush()
@@ -1656,6 +1809,7 @@ def _manifest(plan, geo, iso_size, total_sectors, total_data_bytes, manifest_fil
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "bands": plan["bands"],
         "files": manifest_files,
+        "renamed": plan.get("renamed", []),  # files and folders of a tree whose name had to change
         "verified": bool(verify_res.get("ok")) and not verify_res.get("timed_out"),
         "created_at": time.time(),
     }
