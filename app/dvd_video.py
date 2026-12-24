@@ -591,10 +591,15 @@ def build_dvd_plan(
     reserve_tail_sectors: int = 0,
     outer_max_mb: float = 0.0,
     inner_max_mb: float = 0.0,
+    middle_mm: Optional[float] = None,
+    radii: Optional[tuple[float, float]] = None,
+    hidden: bool = False,
+    share: Optional[float] = None,
 ) -> dict[str, Any]:
     """mixtape.build_iso_filesystem_plan for a disc with VIDEO_TS. The set is one block on a 16-sector boundary: at
     the rim (zone outer or both) or at the hub (inner). `inputs` are other files (the originals, a guide), which may
-    be empty and follow the ordinary ring rules."""
+    be empty and follow the ordinary ring rules. A middle ring and `hidden` files are refused, so `middle_mm`, `radii` (which
+    every plan builder gets) and `share` are not used."""
     if cluster_align != 1 or total_sectors >= 6_000_000:
         raise DvdVideoError("A DVD player disc is for DVD sizes only.")
     if total_sectors < 4 * TAIL_RESERVE:
@@ -603,6 +608,10 @@ def build_dvd_plan(
         raise DvdVideoError(TREE_REFUSED)
     now_dt = now_dt or datetime.now(timezone.utc)
     zone = mixtape.normalize_zone(zone)
+    if zone == "middle":
+        raise DvdVideoError(mixtape.DVD_PLAYER_MIDDLE_RING)
+    if hidden:
+        raise DvdVideoError(mixtape.DVD_PLAYER_HIDDEN)
     placed, size = video_ts_offsets(video_ts)
     ring = "inner" if zone == "inner" else "outer"
 
@@ -678,11 +687,11 @@ def build_dvd_plan(
     band["lba_end"] = max(band["lba_end"], start + size - 1)
     band["bytes"] += set_bytes
     ordered = [bands[r] for r in ("outer", "inner") if r in bands]
+    holo = (bands["inner"]["lba_end"] + 1 if "inner" in bands else meta_end, bands["outer"]["lba_start"] - 1 if "outer" in bands else usable - 1)
     plan.update(
         meta_blob=bytes(head), meta_sectors=meta_end, extra_blocks=extra, bands=ordered,
         data_start_lba=ordered[0]["lba_start"], data_end_lba=ordered[0]["lba_end"], data_sectors=plan["data_sectors"] + size,
-        holo_start_lba=bands["inner"]["lba_end"] + 1 if "inner" in bands else meta_end,
-        holo_end_lba=bands["outer"]["lba_start"] - 1 if "outer" in bands else usable - 1,
+        holo_start_lba=holo[0], holo_end_lba=holo[1], free_bands=[{"lba_start": holo[0], "lba_end": holo[1]}],
     )
     return plan
 

@@ -916,6 +916,7 @@
                   <option value="15">15 mm</option>
                 </select>
               </div>
+              <button type="button" class="btn secondary small toggle-btn files-look-btn hidden" data-form="form-hologram" aria-pressed="true" title="Show how the files change the picture. This is an estimate.">With Files</button>
               <button type="button" class="btn secondary small toggle-btn" id="btn-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small" id="btn-preview-expand" title="Open enlarged interactive preview"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
@@ -1570,6 +1571,7 @@
             <div class="stage-bar">
               <span class="stage-cap">Tilt Preview &middot; <span id="tilt-preview-info">Pick a Tilt Set or Image in Source</span></span>
               <span class="badge" id="tilt-preview-angle">No image</span>
+              <button type="button" class="btn secondary small toggle-btn files-look-btn hidden" data-form="form-tilt" aria-pressed="true" title="Show how the files change the picture. This is an estimate.">With Files</button>
               <button type="button" class="btn secondary small toggle-btn" id="btn-tilt-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
               <button type="button" class="btn secondary small" id="btn-tilt-expand"><svg class="ico ico-sm"><use href="#i-expand"/></svg> Expand</button>
             </div>
@@ -1842,6 +1844,7 @@
             <div class="stage-bar">
               <span class="stage-cap">2D Art Preview &middot; <span id="art2d-preview-info">Pick an image to preview it on the disc</span></span>
               <span class="badge" id="art2d-preview-badge">No image</span>
+              <button type="button" class="btn secondary small toggle-btn files-look-btn hidden" data-form="form-art2d" aria-pressed="true" title="Show how the files change the picture. This is an estimate.">With Files</button>
               <button type="button" class="btn secondary small toggle-btn" id="btn-art2d-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
             <div class="stage-main">
@@ -1989,6 +1992,7 @@
             <div class="stage-bar">
               <span class="stage-cap">Zoetrope Preview &middot; <span id="zoe-preview-info">Pick an animation in Source to preview it on the disc</span></span>
               <span class="badge" id="zoe-preview-badge">No animation</span>
+              <button type="button" class="btn secondary small toggle-btn files-look-btn hidden" data-form="form-zoetrope" aria-pressed="true" title="Show how the files change the picture. This is an estimate.">With Files</button>
               <button type="button" class="btn secondary small toggle-btn" id="btn-zoe-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
             <div class="stage-main">
@@ -2386,12 +2390,51 @@
                   <small>Whole files split between outer edge and hub. The hologram sits between them. Not for CDs.</small>
                 </span>
               </button>
+              <button type="button" class="visual-card mixtape-zone-card" data-zone="middle" role="radio" aria-checked="false">
+                <svg class="zone-thumb" viewBox="0 0 44 44" aria-hidden="true">
+                  <circle cx="22" cy="22" r="19" fill="none" stroke="currentColor" stroke-opacity=".22" stroke-width="1"/>
+                  <circle cx="22" cy="22" r="16.2" fill="none" stroke="var(--accent2)" stroke-width="4.4" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="11.8" fill="none" stroke="var(--accent)" stroke-width="3.6" stroke-opacity=".9"/>
+                  <circle cx="22" cy="22" r="8" fill="none" stroke="var(--accent2)" stroke-width="3" stroke-opacity=".35"/>
+                  <circle cx="22" cy="22" r="5" fill="none" stroke="currentColor" stroke-opacity=".4" stroke-width="1"/>
+                </svg>
+                <span class="vc-body">
+                  <strong>Middle Ring</strong>
+                  <small>Files partway out, with picture on both sides. Not for CDs or DVD player discs.</small>
+                </span>
+              </button>
+            </div>
+            <div class="mixtape-middle hidden" id="mixtape-middle">
+              <label><span class="label-row">Ring starts at (mm from the centre)</span><input type="number" id="mixtape-middle-mm" min="20" max="60" step="0.5" placeholder="Centred" aria-describedby="mixtape-middle-hint" /></label>
+              <p class="hint" id="mixtape-middle-hint">Leave it empty to keep the ring centred.</p>
             </div>
             <div class="mixtape-limits">
               <label><span class="label-row">Outer ring limit (MB)</span><input type="number" id="mixtape-outer-max" min="0" step="any" placeholder="No limit" /></label>
               <label><span class="label-row">Inner ring limit (MB)</span><input type="number" id="mixtape-inner-max" min="0" step="any" placeholder="No limit" /></label>
             </div>
             <p class="muted small" id="mixtape-ring-room"></p>
+          </div>
+
+          <!-- The picture runs through the file area (docs/specs/hidden-mixtape.md) -->
+          <div class="mixtape-dvd" id="mixtape-hidden-box">
+            <label class="checkbox-inline" id="mixtape-hidden-label">
+              <input type="checkbox" role="switch" id="mixtape-hidden" aria-describedby="mixtape-hidden-help mixtape-hidden-reason" />
+              <span>Run the picture through the files (Experimental)</span>
+            </label>
+            <p class="hint" id="mixtape-hidden-help">The files are spread over a wider area with the picture between them. It is not perfect: the picture gets fainter where the files are, and this was not tried on a real disc yet.</p>
+            <div class="mixtape-warn-banner hidden" id="mixtape-hidden-reason" role="status"></div>
+            <div class="mixtape-dvd-options hidden" id="mixtape-hidden-options" role="group" aria-label="Picture through the files">
+              <div class="range-field">
+                <div class="range-head">
+                  <span class="label-row">Share of the file area used by files</span>
+                  <span class="range-val" id="mixtape-share-val">25 %</span>
+                </div>
+                <input type="range" id="mixtape-share" aria-label="Share of the file area used by files, percent" aria-describedby="mixtape-share-help" value="25" min="10" max="50" step="5" />
+              </div>
+              <p class="hint" id="mixtape-share-help">Lower keeps the picture brighter, but the file area gets wider.</p>
+              <p class="mixtape-cd-summary" id="mixtape-hidden-summary" role="status"></p>
+              <div class="mixtape-warn-banner hidden" id="mixtape-hidden-wide" role="status"></div>
+            </div>
           </div>
 
           <div class="checks-row">
@@ -4077,6 +4120,7 @@
         </div>
         <div class="btn-row">
           <span class="badge" id="modal-tilt-angle">No image</span>
+          <button type="button" class="btn secondary small toggle-btn files-look-btn hidden" data-form="form-tilt" aria-pressed="true" title="Show how the files change the picture. This is an estimate.">With Files</button>
           <button type="button" class="btn secondary small toggle-btn" id="btn-modal-tilt-optical" aria-pressed="false" title="CIE 1931 physical LED diffraction preview"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
           <button type="button" class="btn secondary small" id="btn-tilt-modal-close">Close</button>
         </div>
@@ -4392,6 +4436,7 @@
                 <option value="15">15 mm</option>
               </select>
             </div>
+            <button type="button" class="btn secondary small toggle-btn files-look-btn hidden" data-form="form-hologram" aria-pressed="true" title="Show how the files change the picture. This is an estimate.">With Files</button>
             <button type="button" class="btn secondary small toggle-btn" id="btn-modal-disc-optical" aria-pressed="false" title="Real-time CIE 1931 spectral rainbow diffraction &amp; virtual point-LED lighting"><svg class="ico ico-sm"><use href="#i-prism"/></svg> LED</button>
             </div>
             <div class="optical-led-controls hidden" id="modal-optical-led-controls">

@@ -208,14 +208,15 @@ const tiltReach = (v, aspect) => placedReach(v.width, v.move_x, 41 + v.move_y, v
 const MIN_FREE_MM = 10; // a picture over the disc centre needs at least this much free ring
 const MIN_FIT_MM = 15; // no fitted picture is smaller
 
-// The ring the data leaves free: { lo, hi, rim, outer }. bands = [{ zone, r0, r1 }]; estimated: a DVD video's size is
-// only known once it is made, so leave a bit more room.
+// The ring the data leaves free (beside a middle ring, the wider side): { lo, hi, rim, outer }. bands = [{ zone, r0, r1 }];
+// estimated: a DVD video's size is only known once it is made, so leave a bit more room.
 function freeSpace(bands, rim, estimated) {
   let lo = 0, hi = rim;
   for (const { zone, r0, r1 } of bands) {
     if (r1 <= r0 + 0.02) continue;
     const slack = estimated ? 0.3 + 0.03 * (r1 - r0) : 0;
-    if (zone === "inner") lo = Math.max(lo, r1 + slack);
+    const rimSide = zone === "middle" && hi - r1 > r0 - Math.max(lo, RING_INNER_MM);
+    if (zone === "inner" || rimSide) lo = Math.max(lo, r1 + slack);
     else hi = Math.min(hi, r0 - slack);
   }
   return { lo, hi, rim, outer: hi < rim };

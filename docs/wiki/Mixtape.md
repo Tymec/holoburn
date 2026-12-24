@@ -28,6 +28,21 @@ The previews show the picture as it will be on the disc, and the Mixtape switch 
 
 Under the limits the tab shows how much each ring holds without touching the picture, worked out for the picture on the design tab you used last. When you pick a finished ISO to splice, it shows the same for that disc's picture.
 
+## Middle ring
+
+**Middle Ring** puts the files partway out, so the picture is on both sides of them. Leave **Ring starts at** empty to keep the ring centred, or type a radius in mm (20 to 60). The hint under the field says which radii your files allow. The ring still shows as a grey band. CDs and discs that also play in a DVD player cannot use it.
+
+## Run the picture through the files (Experimental)
+
+This switch is off by default. When it is on, the files are spread over a wider area and the picture runs between them, so it is not shrunk to make room.
+
+- **Share of the file area used by files** (10 to 50 %, default 25 %): lower keeps the picture brighter, but the file area gets wider.
+- The line under it says what your choice costs.
+- If a file may show as a thin ring, HoloBurn names it.
+- **With Files** above each disc preview switches between the picture with and without the files, so you can see the difference. It is an estimate, and it does not show thin rings.
+
+It is not perfect. The picture gets fainter where the files are, and it was not tried on a real disc yet. CDs and discs that also play in a DVD player cannot use it.
+
 ## Add files to a new disc
 
 1. Open **Mixtape** and drop in your files, or press **Pick from Asset Library**. HoloBurn sorts them into the folders Audio, Video, Images, 3D and Extras.
