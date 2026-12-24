@@ -1,7 +1,8 @@
 # Discs that play natively: Blu-ray movie and audio CD
 
-Status: December 2026. The code is written up to CD-3 for audio CDs, and BD-1, BD-2 and the core of BD-4 for movies (see
-"Build order"), all without a UI. No disc has been burned or
+Status: December 2026. The code is written up to CD-4 for audio CDs, and BD-1 to BD-4 and the server and MCP part of
+BD-5 for movies, with AVCHD on a DVD (BD-3) in the same server and MCP part (see "Build order"). Movies have no
+UI yet. No disc has been burned or
 tried in a player, and nothing here has run on a real drive.
 
 The wish: a disc with a picture on it that a normal player also plays, with no computer. Two cases: **A**, a movie on a
@@ -158,6 +159,8 @@ sure. DVD players do not. The limit is 18 Mbps ([Wikipedia](https://en.wikipedia
 
 - It must be real AVCHD (`--avchd`). A Blu-ray folder on a DVD
   [shows up as a data disc](https://forum.imgburn.com/topic/13550-burning-self-converted-bd5-shows-up-as-data-disc-on-ps3-instead-of-avchd/) on the PS3. **report**
+- The 18 Mbps are for everything together. Sound is AC-3 with up to 5.1 channels and 640 kbps, or LPCM, which only professional
+  cameras use. Video is H.264 up to level 4.1, in the frame sizes of a Blu-ray. (Same page.) **report**
 - Our disc ID uses the last 16 sectors of a DVD, so the anchors go to 256 and N-256. Two of three is enough. **spec**
 
 | Film on a DVD-5, outer ring | Size | Picture |
@@ -298,9 +301,9 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
 | **CD-4** | "Plays in a CD player" in the Mixtape tab, REST API and MCP, with the noise warning | UI and server tests on the mock drive |
 | **BD-1** | UDF 2.50 writer with nested folders, no UI | Tiny images: own reader, `udfinfo`, `bd_info`; compare with a tsMuxeR ISO |
 | **BD-2** | tsMuxeR in Docker (amd64 and arm64), rules for copy or re-encode | A 6-second clip: `ffprobe`, `bd_list_titles` |
-| **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged |
-| **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster. **Core built**, see below; no route yet |
-| **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive |
+| **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged. **Built**, see below |
+| **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster. **Built**, see below |
+| **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive. **Built** for BD-R and DVD, see below |
 
 **CD-3 as built** (`app/audio_cd.py`, `burn_iso` in `app/server.py`, `app/mock_drive/cdrdao.py`):
 
@@ -316,7 +319,27 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
   really written by a laser-off run on 2026-12-19. The run asked for under "Drive risk" is therefore still open.
 - CD-TEXT is always asked for (`generic-mmc:0x10`). On a drive that cannot write it, cdrdao may fail at the start. **guess**
 
-**BD-4 as built** (`app/bluray_disc.py`; no route, API or UI calls it yet):
+**BD-3 as built** (the BD-4 and BD-5 code with `kind="avchd"`):
+
+- In the server, `bd_player` with a single layer DVD preset makes this disc. The staging answer says which kind with
+  `bd_kind` (`bdmv`, `avchd` or null) and `bd_note`. An image that stopped halfway cannot be burned.
+
+- `plan_movie_disc()` and `splice_movie_into_iso()` take `kind="avchd"` with a DVD preset. The image must have exactly the size
+  of that preset's disc. Two layers are refused, and so is a folder that was made for a Blu-ray.
+- **Two anchors, at 256 and N-256** (`build_udf250(last_anchor=False)`). The film and the file system never touch the last 16
+  sectors, which hold the usual disc ID. If an old picture reaches into them, the disc gets the film but no ID, with a warning,
+  as with a Mixtape.
+- **Bit rate:** the picture may peak at 16 Mbps, or at what the sound leaves of 18 Mbps with 6 % overhead. Sound is always AC-3
+  and gets at most 2,560 kbps (four 5.1 tracks); later tracks are dropped with a note. A re-encode aims at 8 Mbps, as for a
+  BD-R. It is not lowered to make a long film fit.
+- `check_film()` works out the kind of disc from the preset and answers the same fields for a DVD. When the film does not fit it
+  also says about how many minutes would. `run()`, `verify_movie(iso, kind)`, `image_problem()` and `space_problem()` know a DVD
+  too. `mixtape.json` has `"kind": "avchd_movie"`, the summary in `meta.json` has `avchd_movie: true`, and `movie_kind()` tells
+  the two apart.
+- **Checked** on an 8 MB "disc" with a hand-made index and made-up film bytes: `udfinfo` finds UDF 2.50 and the two anchors, and
+  `bd_info` finds the folder. No film was converted, so tsMuxeR's AVCHD folder has not been through this code.
+
+**BD-4 as built** (`app/bluray_disc.py`; BD-5 calls it):
 
 - `plan_movie_disc()` says where a movie would lie, from the file list or from one estimated size. `splice_movie_into_iso()`
   writes a BDMV folder into a finished picture image and returns a manifest of what was written where. The movie goes in
@@ -328,7 +351,6 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
   in the last 32 sectors. So N-31 to N-16 are zeros, N-15 to N-1 hold the ID (480 copies, not 512) and N holds the anchor.
   The reader is unchanged. `stamp_iso` and `swap_serial` in `app/disc_id.py` now keep the last sector when it is a valid UDF
   anchor for that sector number. All three anchors stay valid after a stamp.
-- The burn code still skips the ID and the serial on every BD-R. BD-5 must let movie discs through.
 - **UDF only**, as on pressed movie discs. The picture image's own small ISO 9660 view is in cluster 0, which UDF replaces.
 - By default the work is done in a copy (`<name>.iso.part`, 25 GB of free space) that replaces the image at the end, as the
   Mixtape does with `atomic=True`. `atomic=False` writes into the image itself. Cluster 0 is then cleared and marked first and
@@ -336,6 +358,27 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
 - **Checked** on an 8 MB "disc" with a real 6-second film: `udfinfo`, `bd_info` and `bd_list_titles` read it, and 7-Zip unpacks
   every file unchanged. 7-Zip also reports "Headers Error" (exit code 2), because it expects only zeros between the anchors at
   N-256 and N, and we have picture and the ID there. **guess**: players do not care, as libudfread does not look there.
+
+**BD-5 as built** (`app/bd_mixtape.py` and its hooks in `app/server.py`, and a switch on the Mixtape tab, for BD-R and, with a single layer DVD preset, AVCHD):
+
+- The staging setting is `bd_player`, next to `dvd_player` and `cd_player`; turning one on turns the others off. There is no
+  new route: `POST /api/mixtape/staging/config`, `POST /api/outputs/{id}/apply-mixtape` and `GET /api/outputs/{id}/mixtape`
+  take it, and the MCP tool `mixtape` (`config`).
+- `GET /api/mixtape/staging` answers `bd_player`, `bd_problem` (why this preset, server or folder cannot do it, else null),
+  `bd_note` ("may not play in every player", use a BD-R) and `bd_movie`: the film, its estimated size, what is converted, the
+  room on the disc, the film's band and the picture's bands, and `error`. `layout` has the same bands in the usual fields, so
+  the picture fit and the previews work as for any Mixtape.
+- Looking at an H.264 film reads the whole file. The answer is kept in memory per path, size and time of change, so only the
+  first request after an upload or a restart waits. A film that could not be read is tried again after a minute.
+- A build always makes the full 25 GB image, converts the film in a folder of its own below the Mixtape folder, plans again
+  with the exact sizes and writes with `atomic=False`; a failure or a cancel removes the output. Add to ISO works on a copy
+  that replaces the image at the end, after the check of the copy.
+- An image that holds a movie, or where writing one stopped halfway, takes no Mixtape of any kind. One stopped halfway is not
+  burned either.
+- `mixtape.json` has `"kind": "bluray_movie"`, and the summary in `meta.json` has `bluray_movie: true`. The check of a finished
+  image (`verify=true`) looks at the file system and the three anchors, because xorriso cannot read UDF 2.50.
+- Movie discs have the disc ID, and a burn gives them a serial. The drive panel and the burn guard now read the end of every
+  written Blu-ray disc, and not only of DVDs. Not tried on a drive.
 
 If tsMuxeR does not build on arm64 in BD-2, offer the Blu-ray part only on amd64.
 libdvdnav is no help here, it only reads DVD-Video.
@@ -371,5 +414,8 @@ hologram on the rest.
 - Anything on a real disc, drive or player.
 - `udfinfo`, `bd_info`, `cd-info`, `cdrdao`: not installed on the research machine. Nothing was run with them.
 - tsMuxeR on arm64.
+- AVCHD on a DVD: a real converted film in the image, and any player. Exactly 24 fps is copied as it is, but the "24p" of AVCHD
+  may only mean 23.976. A player must also find the anchor at N-256 from the length of the burned disc, which is the image's
+  length only when the drive reports it so.
 - Whether the owner's drive accepts a mixed audio and data list from cdrdao.
 - The official Blu-ray and AVCHD books. They are not public, so we rely on the papers, on UDF and on tsMuxeR.

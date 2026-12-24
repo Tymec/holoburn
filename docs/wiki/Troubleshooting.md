@@ -96,7 +96,7 @@ A drive that is only slow is left alone: spinning up a disc, an empty or open tr
 
 - **The job log says "No disc ID" for a Mixtape:** the base image is an old one (or from another tool) whose last sectors hold picture data, so the Mixtape can't write the ID. Rebuild the disc with the current HoloBurn.
 - **A build failed with "no room for the disc ID":** see [Build refused](#build-refused-no-room-for-the-disc-id) below.
-- **"No HoloBurn disc ID":** the disc was burned before disc IDs existed, by another program, or it is a BD-R. [Disc ID](Disc-ID.md) explains.
+- **"No HoloBurn disc ID":** the disc was burned before disc IDs existed, by another program, or it is a Blu-ray disc without a movie. [Disc ID](Disc-ID.md) explains.
 - **"This disc holds ... no serial":** HoloBurn knows the image but can't tell which burn this disc is, because the serial is missing or isn't in the log.
 
 ## Build refused: no room for the disc ID

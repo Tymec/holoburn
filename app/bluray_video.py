@@ -25,10 +25,13 @@ except ImportError:  # run as a package
     from app.udf250 import UdfFile
 
 TSMUXER = "tsMuxeR"
-# video bitrates in kbps: what a re-encode aims at, and the most a player takes
+# video bitrates in kbps: what a re-encode aims at, and the most a player takes. AVCHD on a DVD may have 18 Mbps with
+# everything (total_max), so its sound tracks get at most audio_max and the picture what they leave. Its LPCM is left out:
+# only professional cameras use it, and it takes a lot of a DVD.
 KINDS = {
     "bdmv": {"option": "--blu-ray", "video_max": 40000, "vbv_max": 40000, "vbv_buf": 30000, "audio": ("ac3", "dts", "lpcm")},
-    "avchd": {"option": "--avchd", "video_max": 15000, "vbv_max": 16000, "vbv_buf": 14000, "audio": ("ac3", "lpcm")},
+    "avchd": {"option": "--avchd", "video_max": 15000, "vbv_max": 16000, "vbv_buf": 14000, "audio": ("ac3",),
+              "total_max": 18000, "audio_max": 2560},
 }
 DEFAULT_VIDEO_KBPS = 8000
 MIN_VIDEO_KBPS = 1000
@@ -167,7 +170,7 @@ def _nearest_rate(fps: float) -> str:
     return F59
 
 
-def _copy_problem(stream: dict[str, Any], keys: Optional[dict[str, Any]], kind: str, rate: Optional[str], fps: float) -> Optional[str]:
+def _copy_problem(stream: dict[str, Any], keys: Optional[dict[str, Any]], max_kbps: int, rate: Optional[str], fps: float) -> Optional[str]:
     """Why this picture cannot be copied, or None."""
     size = (stream.get("width"), stream.get("height"))
     if stream.get("codec_name") != "h264":
@@ -194,8 +197,8 @@ def _copy_problem(stream: dict[str, Any], keys: Optional[dict[str, Any]], kind: 
         return "the key frames could not be checked"
     if keys["max_gap_s"] > KEYFRAME_MAX_S:
         return f"key frames are {keys['max_gap_s']:.1f} s apart, and a player wants one every second"
-    if max(keys["peak_kbps"], (_as_int(stream.get("bit_rate")) or 0) / 1000) > KINDS[kind]["vbv_max"]:
-        return f"the bit rate is over {KINDS[kind]['vbv_max'] / 1000:.0f} Mbps"
+    if max(keys["peak_kbps"], (_as_int(stream.get("bit_rate")) or 0) / 1000) > max_kbps:
+        return f"the bit rate is over {round(max_kbps / 1000, 1):g} Mbps"
     return None
 
 
@@ -249,7 +252,7 @@ def _audio(stream: dict[str, Any], kind: str) -> dict[str, Any]:
     if codec == "dts" and "dts" in KINDS[kind]["audio"] and hz in (48000, 96000) and channels <= (8 if hd else 6):
         track["kbps"] = kbps or (4500 if hd else 1536)
         return track
-    if codec.startswith("pcm_") and hz in (48000, 96000) and channels in (1, 2, 6):
+    if codec.startswith("pcm_") and "lpcm" in KINDS[kind]["audio"] and hz in (48000, 96000) and channels in (1, 2, 6):
         bits = 16 if (_as_int(stream.get("bits_per_raw_sample") or stream.get("bits_per_sample")) or 16) <= 16 else 24
         track.update(action="encode", codec="lpcm", bits=bits, hz=hz, kbps=hz * channels * bits // 1000,
                      reason="the sound is stored the Blu-ray way (LPCM), without loss")
@@ -284,10 +287,18 @@ def plan_video(probe: dict[str, Any], kind: str = "bdmv", video_kbps: Optional[i
     if duration < 1 or not 1 <= fps <= 300:
         raise MediaError("This is not a moving picture: it has no usable length or frame rate.")
 
-    limit = KINDS[kind]["video_max"]
+    sound = [s for s in streams if s.get("codec_type") == "audio"]
+    audio = [_audio(s, kind) for s in sound[:MAX_AUDIO_TRACKS]]
+    vbv_max = KINDS[kind]["vbv_max"]
+    if total_max := KINDS[kind].get("total_max"):
+        while sum(a["kbps"] for a in audio) > KINDS[kind]["audio_max"]:
+            audio.pop()
+        vbv_max = min(vbv_max, int(total_max / OVERHEAD) - sum(a["kbps"] for a in audio))
+
+    limit = min(KINDS[kind]["video_max"], vbv_max)
     target = max(MIN_VIDEO_KBPS, min(limit, int(video_kbps or DEFAULT_VIDEO_KBPS)))
     keys = probe.get("keyframes")
-    why = _copy_problem(video, keys, kind, _rate_of(fps), fps)
+    why = _copy_problem(video, keys, vbv_max, _rate_of(fps), fps)
     if why is None:
         assert keys is not None
         picture: dict[str, Any] = {"action": "copy", "width": video["width"], "height": video["height"], "rate": _rate_of(fps),
@@ -298,16 +309,15 @@ def plan_video(probe: dict[str, Any], kind: str = "bdmv", video_kbps: Optional[i
         picture["matrix"] = {"bt709": "bt709", "smpte170m": "bt601", "bt470bg": "bt601", "bt2020nc": "bt2020"}.get(
             matrix, "bt709" if (_as_int(video.get("height")) or 0) >= 720 else "bt601")
         picture["hdr"] = video.get("color_transfer") in ("smpte2084", "arib-std-b67")
+        picture["vbv_max"] = vbv_max
     picture["index"] = video["index"]
     picture["reason"] = why and f"The picture is converted: {why}."
 
-    sound = [s for s in streams if s.get("codec_type") == "audio"]
-    audio = [_audio(s, kind) for s in sound[:MAX_AUDIO_TRACKS]]
     notes = []
     if not audio:
         notes.append("The file has no sound.")
-    if len(sound) > MAX_AUDIO_TRACKS:
-        notes.append(f"Only the first {MAX_AUDIO_TRACKS} sound tracks are kept.")
+    if len(sound) > len(audio):
+        notes.append(f"Only the first {len(audio)} sound tracks are kept.")
     if picture.get("hdr"):
         notes.append("The picture is HDR: its colours are converted to normal (SDR) ones.")
     if any(s.get("codec_type") == "subtitle" for s in streams):
@@ -357,7 +367,7 @@ def _x264_params(video: dict[str, Any], kind: str) -> str:
     """Blu-ray safe H.264: VBV limits, slices, and a closed group of pictures at most a second long."""
     spec = KINDS[kind]
     frames = RATES[video["rate"]] / (2 if video["interlace"] == "weave" else 1)
-    params = ["bluray-compat=1", f"vbv-maxrate={spec['vbv_max']}", f"vbv-bufsize={spec['vbv_buf']}", "nal-hrd=vbr",
+    params = ["bluray-compat=1", f"vbv-maxrate={video['vbv_max']}", f"vbv-bufsize={spec['vbv_buf']}", "nal-hrd=vbr",
               f"keyint={int(round(frames))}", "min-keyint=1", "open-gop=0", "slices=4",
               "colorprim=bt709", "transfer=bt709", "colormatrix=bt709"]
     if video["interlace"] == "fake":

@@ -129,6 +129,26 @@ The option **This disc plays in a CD player** turns the Mixtape's songs into the
 - It needs a blank CD-R and is burned with cdrdao. The disc image can't be downloaded or burned elsewhere, and you can't add it to a finished disc image.
 - Very old CD players may play loud noise after the last song.
 
+## Play it in a Blu-ray player
+
+**Not tried on a real Blu-ray player yet, and the disc may not play in every player.** Burn a test disc and try it in your player before you rely on it, or give it to someone. Use a BD-R: many players do not play a BD-RE.
+
+**This disc plays in a Blu-ray player** puts one film on a 25 GB Blu-ray disc as a Blu-ray movie, and the picture on the rest of the disc. An assistant can set it with the `mixtape` tool (`action=config`, `bd_player=true`), and the API with `POST /api/mixtape/staging/config`.
+
+1. On the **Mixtape** tab, pick a 25 GB Blu-ray preset and add one film. Choose the outer or the inner ring.
+2. Turn on **This disc plays in a Blu-ray player**. The screen shows the film's length and estimated size, whether it has to be converted, and where the ring goes. After you add a big film, this can take a few minutes, because HoloBurn reads the whole file first.
+3. Make the disc with any generator, then burn it on **ISOs & Burn**.
+
+- Only one film can be on the disc: no second film, no other files, no folders, no viewing guide and no playlist. The film goes in the outer or the inner ring, not in both and not in the middle. The picture cannot run through a film either. The size limits have no effect.
+- The whole 25 GB image is always built, never a compact one.
+- If the film is too large, the answer says how much fits.
+- Converting can take hours for a long film. It needs free disk space of about twice the film, and a new disc image needs 25 GB more. You can cancel it.
+- It turns off the DVD player and CD player options: a disc is for one kind of player.
+- **Add to ISO** works for a full 25 GB image without files. An image that holds a movie can't get a Mixtape afterwards: build the picture again.
+- The server needs ffmpeg and tsMuxeR. If one is missing, the answer says so.
+
+With a single layer DVD preset, the same switch makes an **AVCHD** disc instead: HD video on a normal DVD, for Blu-ray players that support AVCHD. It does **not** play in a DVD player, and it has not been tried on a real player either. A DVD holds only a short film, and the answer says so if yours does not fit. The steps and limits above are the same, with the whole DVD image in place of the 25 GB one. Dual layer presets are not supported.
+
 ## Add files to a finished disc image
 
 You don't have to rebuild a hologram to add files. Under **Add to an Existing ISO**, pick the ISO and press **Add to ISO**. The **Mixtape** button on **ISOs & Burn** brings you to the same place.
@@ -143,7 +163,7 @@ If the disc's picture would end up under the data ring, the button is turned off
 
 ## Disc ID
 
-On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the outermost track) free of files and writes a small disc ID there, as long as the disc image has nothing else in them (if it does, there is no ID and HoloBurn says so). The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`. Windows and macOS show only the first 16 characters of that label, so the ID shows there only when your name is 4 characters or fewer. Adding a Mixtape to a finished disc image keeps the ID the image already has. Blu-ray discs don't have one yet. More in [Disc ID](Disc-ID.md).
+On a DVD, HoloBurn keeps the last few sectors of the disc (a short arc of the outermost track) free of files and writes a small disc ID there, as long as the disc image has nothing else in them (if it does, there is no ID and HoloBurn says so). The same ID is at the end of the volume label, for example `HOLOBURN_MIXTAPE HB-ABCDEFGH`. Windows and macOS show only the first 16 characters of that label, so the ID shows there only when your name is 4 characters or fewer. Adding a Mixtape to a finished disc image keeps the ID the image already has. A Blu-ray movie disc has an ID too, other Blu-ray discs don't. More in [Disc ID](Disc-ID.md).
 
 ## Settings
 
@@ -173,4 +193,4 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 ## Limits
 
 - With several copies (**Copies Around Disc**), all copies are made to fit the same way, because they all reach equally far out.
-- Without **Also play in a DVD player** or **This disc plays in a CD player** it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.
+- Without **Also play in a DVD player** or **This disc plays in a CD player** (or `bd_player` for a Blu-ray disc) it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.

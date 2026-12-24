@@ -189,7 +189,7 @@ Profiles are data (`profiles.py`), so a tester can add one in a scenario file. A
 | `written-holoburn` | DVD-R, finalized | `MCC 03RG20` | `tail` = a disc-ID record of a seeded output (stamped, matches history) |
 | `written-unknown-id` | DVD-R, finalized | | stamped with an ID that no output or history knows |
 | `written-foreign` | DVD-R, finalized | | a movie disc: not stamped |
-| `written-bd` | BD-R, finalized | `CMCMAG/BA5/0` | BD-R has no disc ID |
+| `written-bd` | BD-R, finalized | `CMCMAG/BA5/0` | not stamped: a BD-R without a movie has no disc ID |
 | `unreadable` | DVD-R | | `read_tail` times out (`unreadable` status) |
 | `scratched` | DVD-R, finalized | | geo calibration reports medium errors 3/11/05 |
 
