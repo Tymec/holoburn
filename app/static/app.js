@@ -3167,7 +3167,8 @@ function syncTestBurnUI() {
 }
 function pickedBurnEngine() { return $("#burn-engine")?.value || appSettings.burn_engine || "auto"; }
 // The program a burn of this kind of disc will really use: the same rule as pick_burn_engine on the server.
-function burnEngineFor(media) {
+function burnEngineFor(media, audio = false) {
+  if (audio) return "cdrdao"; // music tracks before the picture: xorriso cannot write them
   if (media === "cd") return "xorriso";
   const picked = pickedBurnEngine();
   if (picked !== "auto") return picked;
@@ -3180,7 +3181,7 @@ function renderActiveBurnDl() {
   if (!el) return;
   const target = outState.items.find((x) => x.id === outState.targetId && x.iso_name);
   const cd = (target ? outIsCd(target) : false) || driveDiscIsCd();
-  const engine = burnEngineFor(cd ? "cd" : target?.media_type || window._lastDriveInfo?.guardrail?.format);
+  const engine = burnEngineFor(cd ? "cd" : target?.media_type || window._lastDriveInfo?.guardrail?.format, !!target?.audio_cd);
   const picked = $("#burn-speed")?.value || appSettings.burn_speed || "2";
   const speed = cd ? effectiveCdSpeed(picked) : picked;
   const dummy = testBurnOn();
@@ -3291,6 +3292,13 @@ function showSavedSpeed(sel, speed, add = false) {
   sel.value = add ? String(speed) : sel.options[0]?.value ?? "";
 }
 const outKind = (it) => OUT_KIND_LABELS[it.kind] || it.kind || "Disc";
+// A disc with music tracks before the picture (audio_cd.py): "Audio CD, 12 songs, 48 min", "" for any other disc.
+function audioCdText(it) {
+  const a = it?.audio_cd;
+  if (!a) return "";
+  const n = (a.tracks || []).length;
+  return `Audio CD, ${n} song${n === 1 ? "" : "s"}, ${Math.max(1, Math.round(a.minutes || 0))} min`;
+}
 // A small cell loads the 256 px copy of a disc preview, not the full picture.
 const thumbUrl = (u) => (/^\/api\/outputs\/[^?]+\.png$/i.test(u) ? `${u}?w=256` : u);
 const outThumb = (it, cls) => it.previews.length
@@ -3335,7 +3343,8 @@ function renderOutputs() {
     const open = it.id === outState.openId;
     const kind = escapeHtml(outKind(it));
     const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : it.unfinished ? fmtBytes(it.unfinished_bytes) : "—");
-    const statusText = it.iso_name ? (mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : it.unfinished ? "Unfinished" : "Building…");
+    const audio = audioCdText(it);
+    const statusText = it.iso_name ? (audio ? "Ready to burn" : mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : it.unfinished ? "Unfinished" : "Building…");
     const media = outIsCd(it)
       ? `<span class="iso-media-badge is-cd">CD-R</span>`
       : bdr
@@ -3348,13 +3357,13 @@ function renderOutputs() {
       <tr class="${on ? "on" : ""}" data-out-row="${id}">
         <td class="th0"><input type="radio" class="rsel" name="out-target" value="${id}"${on ? " checked" : ""}${it.iso_name ? "" : " disabled"} aria-label="Burn target: ${name}" /></td>
         <td class="th0 out-th">${outThumb(it, "tbl-thumb out-thumb")}</td>
-        <td class="nm-cell"><span class="out-nm"><button type="button" class="row-name" data-out-toggle="${id}" aria-expanded="${open}" title="${name}">${name}</button> ${media}${vertical}</span><span class="row-sub">${kind} · ${size} · ${statusText}</span></td>
-        <td class="col-mid">${kind}</td>
+        <td class="nm-cell"><span class="out-nm"><button type="button" class="row-name" data-out-toggle="${id}" aria-expanded="${open}" title="${name}">${name}</button> ${media}${vertical}</span><span class="row-sub">${audio ? `${audio} · ` : ""}${kind} · ${size} · ${statusText}</span></td>
+        <td class="col-mid">${kind}${audio ? `<span class="muted out-audio">${audio}</span>` : ""}</td>
         <td class="col-mid out-size">${size}</td>
         <td class="opt">${it.preset ? `<span class="tag">${escapeHtml(it.preset)}</span>` : ""}</td>
         <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed || it.unfinished ? "warn" : "run")}">${statusText}</span></td>
         <td class="ac">
-          ${it.iso_name ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
+          ${it.iso_name && !audio ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
           ${!isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
           <button type="button" class="btn danger small" data-out-delete="${id}">Delete</button>
         </td>
@@ -3374,12 +3383,15 @@ function renderOutputs() {
       const mixtapeFiles = mx && Array.isArray(mx.files) && mx.files.length
         ? `<details class="raw-box"><summary>Mixtape disc contents (${mx.files.length} file${mx.files.length === 1 ? "" : "s"} · Vol: ${escapeHtml(mx.volume_label || "HOLOBURN_MIXTAPE")})</summary><pre class="out-key">${mx.files.map((f) => `${escapeHtml(f.path || ("/" + f.folder + "/" + f.name))}  (${fmtBytes(f.size_bytes || 0)})`).join("\n")}</pre></details>`
         : "";
+      const audioTracks = audio
+        ? `<p class="hint out-kept-note">${audio}. It can only be burned here: the disc image alone has no music.</p><details class="raw-box"><summary>Tracks</summary><pre class="out-key">${(it.audio_cd.tracks || []).map((t, i) => `${i + 1}. ${escapeHtml(t.title || "")}${t.artist ? ` (${escapeHtml(t.artist)})` : ""}`).join("\n")}</pre></details>`
+        : "";
       const pv = it.previews;
       const previews = pv.length
         ? `<div class="out-previews">${(pv.length > 6 ? pv.slice(0, 5) : pv).map((u) => `<button type="button" class="out-pv" data-preview-src="${escapeHtml(u)}" data-preview-name="${name}" aria-label="Open preview"><img src="${escapeHtml(thumbUrl(u))}" alt="" loading="lazy" decoding="async" /></button>`).join("")}${pv.length > 6 ? `<button type="button" class="out-preview-more" data-preview-src="${escapeHtml(pv[5])}" data-preview-name="${name}" title="Open the next preview">+${pv.length - 5}</button>` : ""}</div>`
         : `<p class="muted out-empty-preview">Data / calibration ISO (no preview image)</p>`;
       const actions = [
-        it.iso_name && !isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
+        it.iso_name && !audio && !isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-mixtape="${id}" title="Embed or update playable Mixtape data files on this ISO">Mixtape ${GO_ICON}</button>` : "",
         it.iso_removed ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Open the project in its generator tab, then generate to make the ISO again">Rebuild ${GO_ICON}</button>` : "",
         it.has_project && !it.iso_removed ? `<button type="button" class="btn primary small" data-out-reopen="${id}" title="Restore all settings and source asset in its generator tab">Reopen project ${GO_ICON}</button>` : "",
         it.has_project ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/export-project" download title="Export portable .holoburn project bundle">.holoburn</a>` : "",
@@ -3394,6 +3406,7 @@ function renderOutputs() {
           ${it.iso_name && !it.rebuildable && it.rebuild_reason ? `<p class="hint out-kept-note" title="Why Clean ISOs and the delete-after-burn setting never delete this one">Kept, never deleted automatically: ${escapeHtml(it.rebuild_reason)}</p>` : ""}
           ${it.key_text ? `<div class="out-eyb">Viewing Key &amp; Instructions</div><pre class="out-key">${escapeHtml(it.key_text)}</pre>` : ""}
           ${mixtapeFiles}
+          ${audioTracks}
           ${actions ? `<div class="btn-row">${actions}</div>` : ""}
         </div>
       </div></td></tr>`;
@@ -3504,7 +3517,7 @@ function renderBurnTarget() {
   box.innerHTML = `
     <div class="out-target">
       ${outThumb(it, "out-target-thumb")}
-      <span class="out-target-text"><b title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</b><span class="muted">${escapeHtml(outKind(it))} · ${fmtBytes(it.size_bytes)}${fit}</span></span>
+      <span class="out-target-text"><b title="${escapeHtml(it.name)}">${escapeHtml(it.name)}</b><span class="muted">${audioCdText(it) ? `${audioCdText(it)} · ` : ""}${escapeHtml(outKind(it))} · ${fmtBytes(it.size_bytes)}${fit}</span></span>
     </div>`;
   const why = burnBlocker(it, dummy);
   const otherKind = !why && !dummy && !!d?.guardrail?.format && d.guardrail.format !== outMedia(it);
@@ -3584,7 +3597,7 @@ function cdCapacityLine(row, isCd) {
   const cap = Number(d?.capacity_sectors) || 0;
   const size = Number(row?.size_bytes) || 0;
   if (!isCd || !cap || !size || !driveDiscIsCd()) return null;
-  const sectors = Math.round(size / 2048);
+  const sectors = Math.round(size / 2048) + (row.audio_cd ? 150 : 0); // 150: the gap after an audio CD's image
   const mb = (n) => `${(n * 2048 / 1048576).toFixed(1)} MB`; // the ISO list shows the same unit
   const tooBig = sectors > cap;
   const text = tooBig
@@ -3604,7 +3617,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const cdTarget = isCd || driveDiscIsCd(); // growisofs cannot write CD: the engine is xorriso whatever the menu says
   const pickedSpeed = $("#burn-speed")?.value || String(appSettings.burn_speed || 2);
   const speed = cdTarget ? String(effectiveCdSpeed(pickedSpeed)) : pickedSpeed; // what the server will burn at
-  const engine = cdTarget ? "xorriso" : pickedBurnEngine();
+  const engine = cdTarget ? "xorriso" : pickedBurnEngine(); // the server picks cdrdao itself for music tracks
   const dummy = testBurnOn();
   const eject = $("#burn-eject") ? $("#burn-eject").checked : !!appSettings.burn_eject;
   const mediaLabel = isBdr ? "BD-R 25GB HTL" : isCd ? "CD-R" : "DVD-R";
@@ -3614,6 +3627,7 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const gr = window._lastDriveInfo?.guardrail;
   const burnItemRow = outState.items.find((x) => x.id === id);
   const capLine = cdCapacityLine(burnItemRow, isCd);
+  const audio = audioCdText(burnItemRow);
   let guardrailWarn = "";
   if (!dummy && gr) {
     if (gr.status === "info" && gr.title) {
@@ -3637,13 +3651,13 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   if (burnWarn) {
     guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Burned before</strong>${escapeHtml(burnWarn)}</div>`;
   }
-  if (burnItemRow) guardrailWarn += `<div class="out-target burn-dialog-target">${outThumb(burnItemRow, "out-target-thumb")}<span class="out-target-text"><b>${escapeHtml(burnItemRow.name || isoName)}</b><span class="muted">${escapeHtml(outKind(burnItemRow))} · ${fmtBytes(burnItemRow.size_bytes)}</span></span></div>`;
+  if (burnItemRow) guardrailWarn += `<div class="out-target burn-dialog-target">${outThumb(burnItemRow, "out-target-thumb")}<span class="out-target-text"><b>${escapeHtml(burnItemRow.name || isoName)}</b><span class="muted">${audio ? `${audio} · ` : ""}${escapeHtml(outKind(burnItemRow))} · ${fmtBytes(burnItemRow.size_bytes)}</span></span></div>`;
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
     title: dummy ? "Start Test Burn?" : "Burn Physical Disc?",
     alertHtml: (dummy
-      ? `Run a <strong>test burn</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>xorriso -dummy</code>?`
-      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong style="white-space:nowrap">${escapeHtml(plainMediaType(window._lastDriveInfo?.media_type) || mediaLabel)}</strong> in ${driveDeviceHtml()} at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(engine)}</code>?`) + guardrailWarn,
+      ? `Run a <strong>test burn</strong> (laser OFF) of <code>${escapeHtml(isoName)}</code> at <strong>${escapeHtml(speed)}x</strong> via <code>${audio ? "cdrdao simulate" : "xorriso -dummy"}</code>?`
+      : `Burn <code>${escapeHtml(isoName)}</code> onto the <strong style="white-space:nowrap">${escapeHtml(plainMediaType(window._lastDriveInfo?.media_type) || mediaLabel)}</strong> in ${driveDeviceHtml()} at <strong>${escapeHtml(speed)}x</strong> via <code>${escapeHtml(audio ? "cdrdao" : engine)}</code>?`) + guardrailWarn,
     details: dummy
       ? "No pits will be written to the disc. Useful for verifying drive timing and streaming."
       : `Physical burning is irreversible. Do not eject or cancel mid-burn or the disc will be permanently voided.${bdrNote}`,
@@ -6990,9 +7004,10 @@ function fitNote(asked, { used, space, failed }, middle) {
   if (!space || failed) return "";
   const mm = (n) => String(Math.round(n * 10) / 10);
   const notes = [];
-  if (mm(used.width) !== mm(asked.width)) notes.push(`Picture ${mm(used.width)} mm wide instead of ${mm(asked.width)}, to fit beside the files.`);
-  else if (used.move_x !== asked.move_x || used.move_y !== asked.move_y) notes.push("Picture moved a little, to fit beside the files.");
-  if (middle && space.lo > 0) notes.push("The files take the middle of the picture.");
+  const beside = typeof mixtapeState !== "undefined" && mixtapeState.audio_cd ? "songs" : "files";
+  if (mm(used.width) !== mm(asked.width)) notes.push(`Picture ${mm(used.width)} mm wide instead of ${mm(asked.width)}, to fit beside the ${beside}.`);
+  else if (used.move_x !== asked.move_x || used.move_y !== asked.move_y) notes.push(`Picture moved a little, to fit beside the ${beside}.`);
+  if (middle && space.lo > 0) notes.push(`The ${beside} take the middle of the picture.`);
   return notes.join(" ");
 }
 
@@ -7299,7 +7314,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       : Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`;
     const reliefNote = isSplatDepth() ? " · Preview shows true 3D views; the burn is a flatter relief" : "";
     const refused = fit ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
-    sizeInfoEl.textContent = refused || `~${size} mm${where || spot}${fitted ? " · made to fit beside the Mixtape files" : ""}` + reliefNote;
+    sizeInfoEl.textContent = refused || `~${size} mm${where || spot}${!fitted ? "" : window.mixtapeState?.cd_player ? " · made to fit beside the songs" : " · made to fit beside the Mixtape files"}` + reliefNote;
     const warns = [];
     if (!refused && !fit) {
       const { near, far } = holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v));
@@ -10859,7 +10874,7 @@ const HELP_TOPICS = {
   burn_engine: {
     category: "Burning",
     title: "Burner Engine",
-    desc: "The program that writes the disc. Automatic uses growisofs for DVD and BD-RE, and xorriso for BD-R and CD. A CD always uses xorriso.",
+    desc: "The program that writes the disc. Automatic uses growisofs for DVD and BD-RE, and xorriso for BD-R and CD. A CD with music tracks is burned with cdrdao.",
     rec: "Leave it on Automatic. Pick the other program only when a burn keeps failing on your drive.",
   },
   burn_speed: {
@@ -17429,6 +17444,22 @@ function toggleOpticalTurntable() {
   };
   window.mixtapeState = mixtapeState;
   Object.assign(mixtapeState, { dvd_player: false, tv: "pal", aspect: "16:9", keep_originals: true, dvd_problem: null });
+  Object.assign(mixtapeState, { cd_player: false, cd_problem: null, cd_note: "", audio_cd: null });
+
+  // "12 songs, 48 min"
+  const cdAlbumText = (songs, minutes) => `${songs} song${songs === 1 ? "" : "s"}, ${minutes ? Math.max(1, Math.round(minutes)) : 0} min`;
+
+  // Why the server would refuse to generate this form's disc with the CD player option on (null when it would not).
+  function cdMixtapeConflict(bar) {
+    if (!mixtapeState.cd_player || !(mixtapeState.enabled || mixtapeState.files.length)) return null;
+    const preset = bar.closest("form")?.querySelector('[name="preset"]')?.value || activePresetId();
+    const off = "Turn off This disc plays in a CD player in Mixtape";
+    if (!cdBandOf(preset)) return `A disc that plays in a CD player needs a CD preset. ${off}, or pick a CD preset.`;
+    // Only the server's answer for a CD preset counts here: the Mixtape tab's own preset may be a DVD.
+    if (!mixtapeIsCd()) return null;
+    const problem = mixtapeState.cd_problem || mixtapeState.audio_cd?.error;
+    return problem ? `${problem}` : null;
+  }
 
   // Why a preset can't have the DVD player copy (server's answer for that preset): preset id -> text or null.
   const dvdProblems = new Map();
@@ -17472,6 +17503,9 @@ function toggleOpticalTurntable() {
     mixtapeDvdText.note ??= $("#mixtape-player-note")?.textContent;
     set("#mixtape-kpi-holo-title", cd ? "Picture Band" : mixtapeDvdText.title);
     set("#mixtape-player-note", cd ? "Not an audio CD: it is a data CD that plays on computers, not in a plain CD player." : mixtapeDvdText.note);
+    // The switch of the disc kind in the preview; one that is on is never hidden.
+    $("#mixtape-cd")?.classList.toggle("hidden", !cd && !mixtapeState.cd_player);
+    $("#mixtape-dvd")?.classList.toggle("hidden", cd && !mixtapeState.dvd_player);
   }
   const mixtapeDvdText = {};
   window.syncMixtapeKindText = syncMixtapeKindText; // the preset menus are rebuilt outside this block (loadPresets)
@@ -17544,7 +17578,7 @@ function toggleOpticalTurntable() {
         reach = holoReach({ ...v, bdr: isBdrPresetId(activePresetId()) }, holoPicAspect(v));
       }
     } catch (_) {}
-    if (!reach || !lay?.total_sectors) return "";
+    if (mixtapeState.cd_player || !reach || !lay?.total_sectors) return "";
     const room = mixtapeRingRoom(lay, reach.near, reach.far);
     const name = { hologram: "Hologram", tilt: "Tilt", zoetrope: "Zoetrope" }[tab];
     return `Without touching the picture on the ${name} tab: the outer ring holds up to ${room.outer_mb} MB, the inner ring up to ${room.inner_mb} MB.`;
@@ -17558,7 +17592,7 @@ function toggleOpticalTurntable() {
       asked = getHoloFormVals();
       fitted = holoFit(asked);
       if (asked.mode === "test-patches") {
-        return { note: "", conflict: fitted.failed ? "The test patches have a fixed size and need the space the files take. Remove Mixtape files, or switch the data ring zone." : "" };
+        return { note: "", conflict: !fitted.failed ? "" : `The test patches have a fixed size and need the space the files take. ${mixtapeState.cd_player ? "Remove songs." : "Remove Mixtape files, or switch the data ring zone."}` };
       }
       middle = holoReach(asked, holoPicAspect(asked)).near <= 0;
     } else if (key === "form-tilt") {
@@ -17580,7 +17614,7 @@ function toggleOpticalTurntable() {
     const { lo, hi } = fitted.space;
     return {
       note: "",
-      conflict: `Too little room is left for this picture: only ${Math.max(lo, RING_INNER_MM).toFixed(1)}–${hi.toFixed(1)} mm is free. Remove Mixtape files, or put them in another data ring.`,
+      conflict: `Too little room is left for this picture: only ${Math.max(lo, RING_INNER_MM).toFixed(1)}–${hi.toFixed(1)} mm is free. ${mixtapeState.cd_player ? "Remove songs." : "Remove Mixtape files, or put them in another data ring."}`,
     };
   }
 
@@ -17594,7 +17628,7 @@ function toggleOpticalTurntable() {
 
   window.mixtapeBandText = () => {
     const bands = hasActiveMixtapeData() && mixtapeState.layout ? mixtapeBands(mixtapeState.layout) : [];
-    return bands.length ? `Mixtape data ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
+    return bands.length ? `${mixtapeState.cd_player ? "Music tracks" : "Mixtape data"} ${bands.map((b) => `${b.r0.toFixed(1)}–${b.r1.toFixed(1)} mm`).join(" + ")}` : "";
   };
 
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
@@ -17628,7 +17662,7 @@ function toggleOpticalTurntable() {
         // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
         const midR = (r0 + r1) * 0.5;
         const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
-        const tag = `DATA ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
+        const tag = `${mixtapeState.cd_player ? "MUSIC" : "DATA"} ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm`;
         ctx.font = `600 ${Math.max(9, Math.round(pxPerMm * 2.1))}px system-ui, -apple-system, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
@@ -17645,7 +17679,7 @@ function toggleOpticalTurntable() {
       ctx.restore();
     }
 
-    return opts.failed ? "⚠ Too little room beside the Mixtape files: they are left out" : null;
+    return !opts.failed ? null : mixtapeState.cd_player ? "⚠ Too little room beside the songs: they are left out" : "⚠ Too little room beside the Mixtape files: they are left out";
   };
 
   function drawMixtapeDiscCanvas() {
@@ -17842,7 +17876,7 @@ function toggleOpticalTurntable() {
     // Data ring callout pill(s) at 6 o'clock
     ctx.font = fontXs;
     const pills = hasBand
-      ? bands.map((band) => ({ ...band, text: `DATA (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
+      ? bands.map((band) => ({ ...band, text: `${mixtapeState.cd_player ? "MUSIC" : "DATA"} (${band.zone.toUpperCase()}): ${band.r0.toFixed(1)}–${band.r1.toFixed(1)} mm` }))
       : [{ zone: lay.zone === "inner" ? "inner" : "outer", r0: 0, r1: 0, text: `NO DATA FILES (${String(lay.zone).toUpperCase()} READY)` }];
     for (const pill of pills) {
       const tw = ctx.measureText(pill.text).width + 16 * dpr;
@@ -17993,13 +18027,14 @@ function toggleOpticalTurntable() {
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
       const fit = pictureFit(key);
       // Files the ring limits refuse block every generator, like the server does.
-      const conflict = dvdMixtapeConflict(bar) || (lay && !lay.fits ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
+      const cd = mixtapeState.cd_player;
+      const conflict = dvdMixtapeConflict(bar) || cdMixtapeConflict(bar) || (lay && !lay.fits ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
       const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
-      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && effN > 0 && ["outer", "both"].includes(mixtapeState.zone));
+      if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && !cd && effN > 0 && ["outer", "both"].includes(mixtapeState.zone));
       bar.classList.toggle("is-blocked", !!conflict);
       const qchk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (qchk) qchk.disabled = !!conflict;
-      bar.classList.toggle("is-active", on && (n > 0 || mixtapeState.include_guide));
+      bar.classList.toggle("is-active", on && (n > 0 || (!cd && mixtapeState.include_guide)));
       const hid = bar.querySelector("[data-mixtape-enabled-input]");
       if (hid) hid.value = on ? "true" : "false";
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
@@ -18008,15 +18043,18 @@ function toggleOpticalTurntable() {
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
         const dropped = conflict && mixtapeGenEnabled[key] && effN > 0;
-        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no Mixtape files. ${conflict}`;
+        mixtapeDropped[key] = !dropped ? "" : /^Not added/.test(conflict) ? conflict : `This ISO will have no ${cd ? "music tracks" : "Mixtape files"}. ${conflict}`;
         if (conflict) {
           sum.textContent = mixtapeDropped[key] || conflict;
           sum.title = sum.textContent;
         } else if (!on) {
           sum.removeAttribute("title");
           sum.textContent = n > 0
-            ? `Off (${n} file${n === 1 ? "" : "s"} staged · toggle on to embed)`
-            : "Off · Add playable Audio, Video, Images or 3D files";
+            ? `Off (${n} ${cd ? "song" : "file"}${n === 1 ? "" : "s"} staged · toggle on to embed)`
+            : cd ? "Off · Add songs in Mixtape" : "Off · Add playable Audio, Video, Images or 3D files";
+        } else if (cd && mixtapeState.audio_cd) {
+          const a = mixtapeState.audio_cd;
+          sum.textContent = `Active · Audio CD, ${cdAlbumText(a.track_count, a.minutes)} · picture from ${Number(a.picture_from_mm).toFixed(1)} mm`;
         } else if (lay) {
           const where = mixtapeBands(lay).map((b) => `${b.zone === "inner" ? "Inner" : "Outer"} ${b.r0}–${b.r1} mm`).join(" + ") || zoneName(lay.zone);
           const dvd = lay.dvd_video ? ` · DVD video ${aboutMb(lay.dvd_video.estimated_bytes)}` : "";
@@ -18065,6 +18103,54 @@ function toggleOpticalTurntable() {
     }
   }
 
+  function renderMixtapeCd() {
+    const on = mixtapeState.cd_player;
+    const problem = mixtapeState.cd_problem;
+    const toggle = $("#mixtape-cd-player");
+    if (toggle) {
+      toggle.checked = on;
+      // Not `disabled`, as for the DVD switch.
+      if (problem && !on) toggle.setAttribute("aria-disabled", "true");
+      else toggle.removeAttribute("aria-disabled");
+    }
+    const reason = $("#mixtape-cd-reason");
+    if (reason) {
+      reason.textContent = !problem ? "" : on
+        ? `${problem} Generating with this Mixtape will be refused. Turn this off, or pick a CD preset.`
+        : problem;
+      reason.classList.toggle("hidden", !problem);
+      reason.classList.toggle("is-error", on);
+    }
+    const album = on ? mixtapeState.audio_cd : null;
+    $("#mixtape-cd-options")?.classList.toggle("hidden", !album);
+    if ($("#mixtape-cd-note")) $("#mixtape-cd-note").textContent = mixtapeState.cd_note;
+    if (album) {
+      const from = album.picture_from_mm != null ? ` · picture starts at ${Number(album.picture_from_mm).toFixed(1)} mm` : "";
+      $("#mixtape-cd-summary").textContent = `${cdAlbumText(album.track_count, album.minutes)}${from}`;
+      $("#mixtape-cd-tracks").innerHTML = album.tracks.map((t) => {
+        const secs = Math.round(t.minutes * 60);
+        return `<li><span class="num">${t.number}</span><span class="name">${escapeHtml(t.title)}${t.artist ? ` <span class="by">${escapeHtml(t.artist)}</span>` : ""}</span><span class="len">${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}</span></li>`;
+      }).join("");
+      const warns = $("#mixtape-cd-warnings");
+      warns.textContent = album.warnings.join(" ");
+      warns.classList.toggle("hidden", !album.warnings.length);
+    }
+
+    // What has no effect on a disc of music tracks.
+    for (const sel of ["#mixtape-include-guide", "#mixtape-include-playlist", "#mixtape-volume-label", "#mixtape-upload-folder"]) {
+      if ($(sel)) $(sel).disabled = on;
+    }
+    $("#mixtape-cd-unused")?.classList.toggle("hidden", !on);
+    $("#mixtape-cd-ring")?.classList.toggle("hidden", !on);
+    for (const sel of ["#mixtape-zone-cards", ".mixtape-limits", "#mixtape-ring-room", ".mixtape-tree-box"]) {
+      $(sel)?.classList.toggle("hidden", on);
+    }
+    $("#mixtape-kpi-playtime-box")?.classList.toggle("hidden", on);
+    if (on) $("#mixtape-player-note")?.classList.add("hidden");
+    const uses = $("#mixtape-enabled-toggle-uses");
+    if (uses) uses.textContent = on ? "Every 2D Art and Zoetrope CD build includes them." : "Every Hologram, Tilt, 2D Art and Zoetrope build includes them.";
+  }
+
   function renderMixtapeUI() {
     const lay = mixtapeState.layout;
     const enabledToggle = $("#mixtape-enabled-toggle");
@@ -18073,8 +18159,9 @@ function toggleOpticalTurntable() {
 
     const statusBadge = $("#mixtape-status-badge");
     if (statusBadge) {
+      const count = mixtapeState.audio_cd?.track_count, noun = count == null ? "file" : "song", n = count ?? mixtapeState.files.length;
       statusBadge.textContent = mixtapeState.enabled
-        ? `Active · ${mixtapeState.files.length} file${mixtapeState.files.length === 1 ? "" : "s"}`
+        ? `Active · ${n} ${noun}${n === 1 ? "" : "s"}`
         : mixtapeState.files.length
           ? `Staged (${mixtapeState.files.length}) · Off`
           : "Off";
@@ -18085,6 +18172,7 @@ function toggleOpticalTurntable() {
       volInp.value = mixtapeState.volume_label || "HOLOBURN_MIXTAPE";
     }
     renderMixtapeDvd();
+    renderMixtapeCd();
     const guideChk = $("#mixtape-include-guide");
     if (guideChk) guideChk.checked = !!mixtapeState.include_guide;
     const playlistChk = $("#mixtape-include-playlist");
@@ -18112,7 +18200,7 @@ function toggleOpticalTurntable() {
     const zoneChip = $("#mixtape-zone-chip");
     if (zoneChip && lay) {
       const shown = mixtapeBandText(mixtapeBands(lay)) || `${lay.data_band_mm[0]}–${lay.data_band_mm[1]} mm`;
-      zoneChip.textContent = `${zoneName(lay.zone)} · ${shown} (${lay.data_width_mm} mm)`;
+      zoneChip.textContent = `${zoneName(mixtapeState.cd_player ? "inner" : lay.zone)} · ${shown} (${lay.data_width_mm} mm)`;
     }
 
     // Filter counts
@@ -18143,7 +18231,8 @@ function toggleOpticalTurntable() {
         listEl.innerHTML = `<div class="muted small mixtape-empty">${
           mixtapeState.files.length
             ? `No files in /${escapeHtml(mixtapeState.filterFolder)}/.`
-            : "No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture."
+            : mixtapeState.cd_player ? "No songs yet. Add music, then generate a CD in 2D Art or Zoetrope."
+              : "No files yet. Add music, video or pictures, then generate a disc. The files go on it beside the picture."
         }</div>`;
       } else {
         const folders = ["Audio", "Video", "Images", "3D", "Extras"];
@@ -18163,7 +18252,7 @@ function toggleOpticalTurntable() {
               <span class="fn" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
               ${f.source_type === "library" ? `<span class="mixtape-src-tag">Library</span>` : ""}
             </div>
-            <select class="mixtape-file-folder-sel" data-move-file="${escapeHtml(f.id)}" aria-label="Folder for ${escapeHtml(f.name)}">
+            <select class="mixtape-file-folder-sel" data-move-file="${escapeHtml(f.id)}" aria-label="Folder for ${escapeHtml(f.name)}"${mixtapeState.cd_player ? " disabled" : ""}>
               ${folders.map((fld) => `<option value="${fld}"${f.folder === fld ? " selected" : ""}>/${fld}</option>`).join("")}
             </select>
             <span class="mixtape-file-size">${fmtBytes(f.size_bytes || 0)}</span>
@@ -18199,7 +18288,9 @@ function toggleOpticalTurntable() {
 
     const next = $("#mixtape-next-step");
     if (next) {
-      next.textContent = mixtapeState.enabled ? "These files go on the next disc you generate."
+      next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "These songs go on the next CD you generate in 2D Art or Zoetrope."
+        : mixtapeState.cd_player ? "Not on any disc yet. Turn on Add these files to new discs, then Generate a CD in 2D Art or Zoetrope."
+        : mixtapeState.enabled ? "These files go on the next disc you generate."
         : "Not on any disc yet. Turn on Add these files to new discs, then Generate on a disc tab (3D Hologram, Tilt, 2D Art or Zoetrope). Or add them to a finished ISO under Add to an Existing ISO.";
       next.classList.toggle("hidden", !mixtapeState.files.length);
     }
@@ -18215,7 +18306,9 @@ function toggleOpticalTurntable() {
       if (holoSeg) holoSeg.style.width = `${holoPct}%`;
       if ($("#mixtape-cap-data-label")) {
         const bytes = lay.dvd_video ? lay.effective_data_bytes : lay.data_bytes;
-        $("#mixtape-cap-data-label").textContent = `Data: ${fmtBytes(bytes || 0)} (${dataPct.toFixed(1)}%)`;
+        $("#mixtape-cap-data-label").textContent = mixtapeState.audio_cd
+          ? `Music: ${Math.round(mixtapeState.audio_cd.minutes)} min (${dataPct.toFixed(1)}%)`
+          : `Data: ${fmtBytes(bytes || 0)} (${dataPct.toFixed(1)}%)`;
       }
       if ($("#mixtape-cap-holo-label")) {
         $("#mixtape-cap-holo-label").textContent = `${mixtapeIsCd() ? "Picture" : "Hologram"}: ${fmtBytes(lay.free_hologram_bytes || 0)} (${holoPct.toFixed(1)}%)`;
@@ -18235,12 +18328,18 @@ function toggleOpticalTurntable() {
         $("#mixtape-kpi-playtime").textContent = pt.mp3_128_hours !== undefined ? `about ${fmtH(pt.mp3_128_hours)} of MP3 (128k)` : "—";
       }
       if ($("#mixtape-kpi-files")) {
-        $("#mixtape-kpi-files").textContent = `${lay.file_count}${lay.include_guide ? " +1" : ""}`;
+        $("#mixtape-kpi-files").textContent = mixtapeState.audio_cd ? `${mixtapeState.audio_cd.track_count}` : `${lay.file_count}${lay.include_guide ? " +1" : ""}`;
       }
 
       const fitBadge = $("#mixtape-fit-badge");
       const warnEl = $("#mixtape-warn-banner");
-      if (!lay.fits) {
+      if (mixtapeState.audio_cd?.error) {
+        if (fitBadge) fitBadge.textContent = "Does Not Fit";
+        if (warnEl) {
+          warnEl.textContent = mixtapeState.audio_cd.error;
+          warnEl.className = "mixtape-warn-banner is-error";
+        }
+      } else if (!lay.fits) {
         if (fitBadge) fitBadge.textContent = "Over Capacity";
         if (warnEl) {
           warnEl.textContent = `Files exceed disc capacity by ${fmtBytes(lay.overflow_bytes)}. Remove files or select a larger disc preset.`;
@@ -18338,8 +18437,10 @@ function toggleOpticalTurntable() {
     const out = $("#mixtape-apply-reason");
     const itemId = $("#mixtape-target-iso")?.value;
     syncMixtapeApplyLabels();
-    let res = null;
-    if (itemId) {
+    let res = mixtapeState.cd_player
+      ? { reason: "Music for CD players can only be added while a disc is built. Generate the CD again, or turn This disc plays in a CD player off to add the files as data." }
+      : null;
+    if (itemId && !res) {
       if (btn) btn.disabled = true; // until the answer for this choice is in
       const q = new URLSearchParams({
         check: "true", zone: mixtapeState.zone, include_guide: mixtapeState.include_guide ? "true" : "false",
@@ -18355,9 +18456,10 @@ function toggleOpticalTurntable() {
     if (btn) btn.disabled = !itemId || !!res?.reason;
     if (out) {
       const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
-      const text = itemId ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
+      const picked = itemId || mixtapeState.cd_player;
+      const text = picked ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
       out.textContent = text;
-      out.className = itemId ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
+      out.className = picked ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
       out.classList.toggle("hidden", !text);
     }
   }
@@ -18379,6 +18481,10 @@ function toggleOpticalTurntable() {
     mixtapeState.aspect = data.aspect || "16:9";
     mixtapeState.keep_originals = data.keep_originals !== false;
     mixtapeState.dvd_problem = data.dvd_problem || null;
+    mixtapeState.cd_player = !!data.cd_player;
+    mixtapeState.cd_problem = data.cd_problem || null;
+    mixtapeState.cd_note = data.cd_note || "";
+    mixtapeState.audio_cd = data.audio_cd || null;
     mixtapeState.layout = data.layout || null;
     renderMixtapeUI();
     return turnedOn;
@@ -18411,6 +18517,7 @@ function toggleOpticalTurntable() {
     if (patch.include_guide !== undefined) fd.append("include_guide", patch.include_guide ? "true" : "false");
     if (patch.include_playlist !== undefined) fd.append("include_playlist", patch.include_playlist ? "true" : "false");
     if (patch.dvd_player !== undefined) fd.append("dvd_player", patch.dvd_player ? "true" : "false");
+    if (patch.cd_player !== undefined) fd.append("cd_player", patch.cd_player ? "true" : "false");
     if (patch.tv !== undefined) fd.append("tv", patch.tv);
     if (patch.aspect !== undefined) fd.append("aspect", patch.aspect);
     if (patch.keep_originals !== undefined) fd.append("keep_originals", patch.keep_originals ? "true" : "false");
@@ -18434,7 +18541,7 @@ function toggleOpticalTurntable() {
           const prev = preselectOutputId || isoSel.value;
           isoSel.innerHTML = `<option value="">-- pick an existing ISO (${items.length}) --</option>` +
             items.map((it) => {
-              const meta = [it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "", fmtBytes(it.size_bytes), it.mixtape ? "Hybrid" : ""].filter(Boolean).join(" • ");
+              const meta = [it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "", fmtBytes(it.size_bytes), it.audio_cd ? "Audio CD" : it.mixtape ? "Hybrid" : ""].filter(Boolean).join(" • ");
               return `<option value="${escapeHtml(it.id)}" data-name="${escapeHtml(it.name)}" data-meta="${escapeHtml(meta)}" data-thumb="${escapeHtml(thumbUrl((it.previews || [])[0] || ""))}" data-media="${escapeHtml(it.media_type || "")}" data-preset="${escapeHtml(it.preset || "")}">${escapeHtml(it.name)} — ${escapeHtml(it.iso_name)}${it.mixtape ? " [Hybrid]" : ""}</option>`;
             }).join("");
           if (prev && items.some((x) => x.id === prev)) isoSel.value = prev;
@@ -18664,6 +18771,10 @@ function toggleOpticalTurntable() {
     if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
   });
   $("#mixtape-dvd-player")?.addEventListener("change", (e) => saveMixtapeConfig({ dvd_player: e.target.checked }));
+  $("#mixtape-cd-player")?.addEventListener("click", (e) => {
+    if (e.target.getAttribute("aria-disabled") === "true") e.preventDefault();
+  });
+  $("#mixtape-cd-player")?.addEventListener("change", (e) => saveMixtapeConfig({ cd_player: e.target.checked }));
   $("#mixtape-dvd-tv")?.addEventListener("change", (e) => saveMixtapeConfig({ tv: e.target.value }));
   $("#mixtape-dvd-aspect")?.addEventListener("change", (e) => saveMixtapeConfig({ aspect: e.target.value }));
   $("#mixtape-dvd-keep")?.addEventListener("change", (e) => saveMixtapeConfig({ keep_originals: e.target.checked }));
@@ -19624,7 +19735,7 @@ const OPT_PICKERS = {
         .map((it) => ({
           id: it.id,
           name: it.name,
-          tag: it.mixtape ? "Hybrid" : "",
+          tag: it.audio_cd ? "Audio CD" : it.mixtape ? "Hybrid" : "",
           lines: [
             it.preset ? presetDisplayName(presetsById.get(it.preset) || { id: it.preset, name: it.preset }) : "No preset",
             [fmtBytes(it.size_bytes), _pickerFmtDate(it.mtime)].filter(Boolean).join(" • "),

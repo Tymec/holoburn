@@ -14,7 +14,7 @@ HoloBurn [checks the disc](Discs.md#what-holoburn-accepts) first. The type of di
 
 If you burned this image before, the confirmation shows **Burned before** with the date and the result. It is a warning, not a stop.
 
-A CD is burned with xorriso at one of the CD speeds your drive offers. At 2x a DVD takes about half an hour. Wait until the console says the job is done. Don't eject, cancel or unplug the drive: a stopped burn always ruins the disc. Only one burn can be started at a time: the next one is accepted when the drive is free again.
+A CD is burned with xorriso at one of the CD speeds your drive offers. A CD that [plays in a CD player](Mixtape.md#play-it-in-a-cd-player) is burned with cdrdao and needs a blank CD-R. At 2x a DVD takes about half an hour. Wait until the console says the job is done. Don't eject, cancel or unplug the drive: a stopped burn always ruins the disc. Only one burn can be started at a time: the next one is accepted when the drive is free again.
 
 ### Burn settings
 
