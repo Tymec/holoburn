@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 os.environ.get("HOLOBURN_DATA_DIR") or os.environ.setdefault("HOLOBURN_DATA_DIR", tempfile.mkdtemp(prefix="hd-test-"))
 
+import parallax  # noqa: E402
 import server  # noqa: E402
 
 
@@ -56,7 +57,7 @@ def test_zoetrope_band_matches_the_composed_disc(n, aspect):
     size = 1200
     frames = [Image.new("L", (int(400 * min(1, aspect)), int(400 * min(1, 1 / aspect))), 255) for _ in range(n)]
     disc = server._compose_zoetrope_disc(frames, size=size)
-    r_in, r_out = server._zoetrope_band(n, aspect)
+    r_in, r_out = parallax.zoetrope_band(n, aspect)
     lit = [math.hypot(x + 0.5 - size / 2, y + 0.5 - size / 2) / 10
            for y in range(size) for x in range(size) if disc.getpixel((x, y)) > 127]
     assert min(lit) == pytest.approx(r_in, abs=0.4)
@@ -142,34 +143,41 @@ def zoetrope(client, **data):
                        files=[upload("frame_files") for _ in range(16)])
 
 
-@pytest.mark.parametrize("zone,data,blocked", [
+@pytest.mark.parametrize("zone,data,fitted", [
     ("outer", {}, True),  # Full Disc, the default
-    ("inner", {}, True),
+    ("inner", {}, False),  # over the disc centre: only its middle is lost
     ("outer", {"width": "20", "move_y": "0"}, False),
     ("inner", {"width": "20", "move_y": "0"}, False),
     ("outer", {"width": "50", "move_y": "0"}, True),  # Medium reaches 70 mm
     ("inner", {"width": "50", "move_y": "0"}, True),  # and down to 16 mm, inside the ring from 24 mm
     ("outer", {"width": "20", "move_y": "0", "parallax_axis": "vertical"}, False),
 ])
-def test_tilt_overlap(client, ring, zone, data, blocked):
+def test_a_tilt_picture_is_made_to_fit(client, ring, zone, data, fitted):
     ring(zone)
     r = tilt(client, **data)
-    if blocked:
-        assert r.status_code == 400, r.text
-        assert f"The picture overlaps the Mixtape {zone} data ring" in r.json()["detail"]
-    else:
-        assert r.status_code == 200, r.text
+    assert r.status_code == 200, r.text
+    fit = r.json()["meta"].get("picture_fit")
+    assert bool(fit) is fitted
+    if fitted:
+        lo, hi = fit["free_mm"]
+        assert fit["used"]["width"] < fit["asked"]["width"] and hi - lo >= 10
 
 
-@pytest.mark.parametrize("zone,blocked", [("outer", True), ("inner", False)])
-def test_zoetrope_overlap(client, ring, zone, blocked):
+@pytest.mark.parametrize("zone,fitted", [("outer", True), ("inner", False)])
+def test_zoetrope_frames_are_made_to_fit(client, ring, zone, fitted):
     ring(zone, mb=600)  # an outer ring of this size starts inside 56.5 mm
     r = zoetrope(client)
-    if blocked:
-        assert r.status_code == 400, r.text
-        assert "The zoetrope frames (41.8-57.0 mm) overlap the Mixtape outer data ring" in r.json()["detail"]
-    else:
-        assert r.status_code == 200, r.text
+    assert r.status_code == 200, r.text
+    fit = r.json()["meta"].get("picture_fit")
+    assert bool(fit) is fitted
+    if fitted:
+        assert fit["used"]["ring_mm"][1] < fit["free_mm"][1] < fit["asked"]["ring_mm"][1] + 1
+
+
+def test_a_picture_with_too_little_room_is_refused(client, ring):
+    ring("outer", mb=3900)
+    for r in (tilt(client), hologram(client, mixtape_enabled="true")):
+        assert r.status_code == 400 and "too little room for this picture" in r.json()["detail"], r.text
 
 
 def test_zoetrope_without_mixtape_and_art2d_are_not_blocked(client, ring):
@@ -268,14 +276,15 @@ def test_apply_checks_zoetrope_and_hologram_outputs(client, ring):
 
 
 @pytest.mark.parametrize("width,ok", [("26", True), ("50", False)])
-def test_generate_with_copies_checks_the_real_overlap(client, ring, width, ok):
+def test_generate_with_copies_fits_the_real_size(client, ring, width, ok):
     ring("outer", mb=600)
     r = hologram(client, width=width, copies="3", mixtape_enabled="true")
-    if ok:
-        assert r.status_code == 200, r.text  # accepted; the fake engine's ISO is too small to splice, so the job itself can't finish
-        assert r.json()["meta"]["mixtape_splice"]["zone"] == "outer"
-    else:
-        assert r.status_code == 400 and "overlaps the Mixtape outer data ring" in r.json()["detail"], r.text
+    assert r.status_code == 200, r.text  # accepted; the fake engine's ISO is too small to splice, so the job itself can't finish
+    meta = r.json()["meta"]
+    assert meta["mixtape_splice"]["zone"] == "outer"
+    assert ("picture_fit" in meta) is not ok
+    if not ok:
+        assert meta["picture_fit"]["asked"]["width"] == 50 > meta["picture_fit"]["used"]["width"]
 
 
 def test_apply_notes_what_it_cannot_check(client, ring):

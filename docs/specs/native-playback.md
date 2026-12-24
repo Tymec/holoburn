@@ -1,0 +1,337 @@
+# Discs that play natively: Blu-ray movie and audio CD
+
+Status: research only, December 2026. No app code is written, no disc has been burned or tried in a player.
+
+The wish: a disc with a picture on it that a normal player also plays, with no computer. Two cases: **A**, a movie on a
+BD-R for a PS3 and stand-alone Blu-ray players; **B**, music on a CD for a CD player or car stereo. The same idea for
+DVD-Video is already built, see [`dvd-player-mixtape.md`](dvd-player-mixtape.md).
+
+## In short
+
+| What | Verdict | Why |
+|---|---|---|
+| **B1.** Audio tracks first, picture as the last data track, one session | **GO to build, NEEDS A TEST DISC** | Allowed by the CD standard. Old players may play the picture as noise after the last song |
+| **B2.** CD-Extra (picture in a second session) | **NO-GO for now** | Safest for old players, but loses a ring about 1 mm wide and needs a changed engine layout |
+| **B3.** Picture written as an audio track, or hidden in a pre-gap | **NO-GO** | It plays as full-volume noise and can damage speakers |
+| **A1.** Blu-ray movie (BDMV) on BD-R | **NEEDS A TEST DISC** | Everything fits on file level. Players, the PS3 included, have mixed reports with home-made discs |
+| **A2.** AVCHD on a DVD | **NEEDS A TEST DISC** | Cheap blanks, uses the same new code as A1, but only holds a short film |
+| **A3.** MP4 file on a data BD-R, for the PS3 | **GO, works with today's Mixtape** | On Sony's format list. It is a file in a menu, not a movie disc. Reports for BD-R are mixed |
+| **A4.** MKV on the PS3 | **NO-GO** | Not on Sony's format list |
+
+**Build B first.** It is smaller, the blanks are cheap, and the rules are clearer.
+
+Marks used below: **spec** = written in a standard or by the maker, **report** = what others say, **guess** = our own
+reasoning, untested. **Checked** = tried here on small files.
+
+---
+
+# A) Movie on a BD-R
+
+## What players need, and how sure we are
+
+| Point | What we would do | Mark |
+|---|---|---|
+| Blu-ray movies on recordable discs are an official use: BD-RE Part 3 v3.0 is for "recording and playback of BDMV contents on BD-RE and BD-R media" ([BDA paper](https://web.archive.org/web/2011/https://www.blu-raydisc.com/Assets/Downloadablefile/BD-RE_Part3_V3.0_WhitePaper_080406-15915.pdf)) | Write a BDMV disc | spec |
+| File system for BDMV: UDF 2.50, one partition, a metadata partition, no multisession ([UDF 2.60, 6.16](https://web.archive.org/web/2012/http://www.osta.org/specs/pdf/udf260.pdf)) | New UDF 2.50 writer | spec |
+| ISO 9660 is allowed next to UDF, not needed | Leave it out at first | spec |
+| UDF anchors in at least two of sectors 256, N-256 and N ([UDF 2.50, 2.2.3](https://web.archive.org/web/2010/http://www.osta.org/specs/pdf/udf250.pdf)) | All three, as on pressed discs | spec |
+| BDMV files hold no disc addresses (IFO files on a DVD do), so they may lie anywhere | Same free placement as other Mixtape files | guess |
+| Large `.m2ts` files: no rule about their place was found | One contiguous run, starting on a 64 KiB cluster | guess |
+| The disc must be closed. Sony: a BD-R from a PC does not play while it can still be added to ([Sony guide](https://helpguide.sony.net/gbmig/ADL31001/egb/3a-BD/playabledf_3abd.html)) | We already burn in one closed go (`-dao`) | spec |
+
+## Copy protection (AACS)
+
+- **Unencrypted video on BD-R is allowed.** The AACS book for recordable discs says a disc may hold "both encrypted Clip
+  AV stream files and unencrypted Clip AV stream files" ([0.953, 3.1.1.8](https://aacsla.com/wp-content/uploads/2019/02/AACS_Spec_BD_Recordable_Final_0.953.pdf)). **spec**
+- **Pressed discs are different.** They need AACS files and a signed certificate even when the video is not encrypted
+  ([pre-recorded book, chapter 7](https://aacsla.com/wp-content/uploads/2019/02/AACS_Spec_BD_Prerecorded_Final_0_953.pdf)). **spec**
+  We cannot make those. A player that treats our BD-R as a pressed disc would refuse it. **guess**
+
+| Player | Reports |
+|---|---|
+| PS3 | Plays: [1](https://forum.imgburn.com/topic/24407-bd-re-50gb-not-read-by-ps3-and-stand-alone/) (an own, authored BD-RE; another user there failed). Fails: [2](https://forum.imgburn.com/topic/14493-first-bd-r-burn-not-working-on-ps3/) (shows in the menu, then hangs; advice was to burn slower), [3](https://forum.imgburn.com/topic/13001-bd-re-in-bdmv-format-works-on-pc-not-on-ps3/) (not seen at all; others in the thread have no trouble) |
+| Sony players | BDMV on BD-R plays; some old models first need a [firmware update](https://www.sony.ca/en/electronics/support/articles/00030169). A copied movie file is [not enough](https://www.sony.ca/en/electronics/support/articles/00090460) (both read as search summaries only) |
+| OPPO, newer models | A user was told by OPPO that they [refuse unencrypted discs](https://www.vegascreativesoftware.info/us/forum/new-players-won-t-play-your-unencrypted-bluray--97159); Pioneer worked |
+
+No maker's list of accepting players was found. Many reports are about copied films, which can fail for other reasons.
+
+**BD-R or BD-RE:** use BD-R. UDF asks for a spare area and a free-space map on BD-RE (6.16.2), and we burn BD-RE with
+`spare:none`. BD-RE is still useful for a cheap first try at the drive.
+
+## Sector map
+
+N is the last sector: 12,219,391 on a 25 GB BD-R. A sector is 2 KiB, a cluster is 32 sectors (64 KiB).
+
+| LBA | Clusters | Contents |
+|---|---|---|
+| 16-18 | 0 | BEA01, NSR03, TEA01 |
+| 32-37 | 1 | main volume descriptors |
+| 64-65 | 2 | integrity descriptor, terminator |
+| 256 | 8 | anchor |
+| 288 on | 9 to about 12 | partition start: metadata file entry, then the metadata file (file set, folders, file entries) |
+| ring | | BDMV files and other Mixtape files, each starting on a cluster |
+| before N-256 | 1 or 2 | file entry of the metadata mirror, and the mirror itself |
+| N-256 | 381,847 | anchor (last sector of this cluster) |
+| N-255 to N-250 | 381,848 | reserve volume descriptors |
+| N | 381,855 | anchor |
+| all other clusters | | picture |
+
+This is the layout tsMuxeR writes. It was **checked** on a 5 MB image made here, and only the picture is added.
+
+- The mirror's file entry is required. A second copy of the metadata is **optional** (UDF 2.50, 2.2.13). We would write it:
+  it costs one or two clusters and saves the disc if the hub is scratched.
+- Metadata must start and grow in steps of 32 sectors. That is exactly our cluster. **spec**
+- [libudfread](https://code.videolan.org/videolan/libudfread) 1.2.0 (used by VLC and Kodi through libbluray) looks for an
+  anchor at 256, then N, then N-256, and uses the mirror when the main metadata cannot be read. **Checked** in its source.
+
+## Can files sit next to the picture?
+
+**Yes, and BD-R Mixtape already does it.** Our image is a normal 2048-byte-sector file. `_stream_bdr_iso` in
+`app/bluray.py` picks user data so that the pits come out right, and the *drive* adds scrambling and error correction.
+Every picture cluster is therefore valid data. The one rule is that a cluster belongs wholly to a file or wholly to the
+picture (`BD_CLUSTER_SECTORS`).
+
+**What the file system costs the picture:** one cluster is about 72 mm of track. That is half a turn at the hub and a
+fifth of a turn at the rim.
+
+| Ring with the film | What lands in the picture | Size |
+|---|---|---|
+| Outer | clusters 0-12 at the hub | a few turns, about 2 µm of radius |
+| Inner | mirror, two anchors, reserve descriptors at the rim | about 5 clusters, one turn, under 1 µm |
+
+Both are far too small to see. **Only the full 25 GB band works**, because the outer anchors must be at the real end of
+the disc. The compact band and the 64 MB lab slice cannot hold a BDMV disc. **guess**
+
+## Writing UDF 2.50 ourselves
+
+Possible, by extending the UDF 1.02 writer in `app/dvd_video.py`. The tag, CRC, text and descriptor helpers stay. New:
+
+- NSR03 and revision 2.50 marks, a metadata partition map, metadata file and mirror, file entries that point through it
+- nested folders (BDMV/BACKUP/CLIPINF); today's writer has one level
+- three anchors, 64 KiB steps, sector counts above the DVD limit in `build_dvd_plan`
+
+**About 300 to 400 new lines plus tests (guess).** tsMuxeR's `iso_writer.cpp` is a good reference and is Apache-2.0. We
+cannot just use its ISO: it has no room for the picture. So tsMuxeR makes the BDMV *folder* and we place the files.
+
+## Video and sound formats
+
+From the [BDA BD-ROM paper, 2011](https://web.archive.org/web/2015/https://www.blu-raydisc.com/assets/Downloadablefile/BD-ROM-AV-WhitePaper_110712.pdf). **spec**
+
+| | Allowed |
+|---|---|
+| Video | H.264 (High or Main, up to level 4.1), MPEG-2, VC-1; up to 40 Mbps, 48 Mbps with everything |
+| 1920x1080, 1440x1080 | 23.976p, 24p, 50i, 59.94i |
+| 1280x720 | 23.976p, 24p, 50p, 59.94p |
+| SD | 720x480 at 59.94i, 720x576 at 50i |
+| Sound | Dolby Digital (AC-3) up to 640 kbps, DTS, LPCM, and the HD versions of these |
+
+- **Not allowed:** HEVC, AV1, VP9, 1080p at 25, 30, 50 or 60 fps, and AAC, MP3, FLAC or Opus sound.
+- **Copy the video without re-encoding** when it is H.264 with an allowed size, rate, profile and bit rate, and a key frame
+  about every second. Many downloaded files fail the last point. Players may still play them, or skip badly. **guess**
+- **Sound** is usually AAC in MP4 files and must become AC-3. That is quick.
+- **Re-encode** with x264's `bluray-compat` option, level 4.1, 4 slices, 40,000 kbps limit, 30,000 kbit buffer and one key
+  frame a second ([forum](https://forum.videohelp.com/showthread.php?p=2164841)). **report**
+- 25 fps film can be stored as 50i without losing quality. 30 fps needs 59.94i or 720p59.94. **guess**
+- Some players do not support 50 Hz video (BDA paper), so prefer 23.976 or 24.
+
+## How much picture is left on 25 GB
+
+Film of 2 hours. Radii follow the area, from 24 to 58 mm. GB is 10^9 bytes.
+
+| Film | Size | Film in the outer ring: picture | Film in the inner ring: picture |
+|---|---|---|---|
+| 8 Mbps in total | 7.2 GB (29 %) | 24 to 50.6 mm | 37.1 to 58 mm |
+| 15 Mbps in total | 13.5 GB (54 %) | 24 to 43.1 mm | 45.6 to 58 mm |
+| 8 Mbps video, AC-3 640, 6 % overhead | 8.2 GB (33 %) | 24 to 49.5 mm | 38.7 to 58 mm |
+| 15 Mbps video, same | 14.9 GB (60 %) | 24 to 41.3 mm | 47.3 to 58 mm |
+| 25 Mbps video, same | 24.5 GB (98 %) | 24 to 25.3 mm | 57.5 to 58 mm |
+
+8 Mbps is a good default. The inner ring is the safer place for the film, because cheap discs are worst at the rim. **guess**
+
+## Cheaper: AVCHD on a DVD
+
+AVCHD is almost the same folder on a normal DVD. The PS3 and most Blu-ray players take it, those with the AVCHD logo for
+sure. DVD players do not. The limit is 18 Mbps ([Wikipedia](https://en.wikipedia.org/wiki/AVCHD)). **report**
+
+- It must be real AVCHD (`--avchd`). A Blu-ray folder on a DVD
+  [shows up as a data disc](https://forum.imgburn.com/topic/13550-burning-self-converted-bd5-shows-up-as-data-disc-on-ps3-instead-of-avchd/) on the PS3. **report**
+- Our disc ID uses the last 16 sectors of a DVD, so the anchors go to 256 and N-256. Two of three is enough. **spec**
+
+| Film on a DVD-5, outer ring | Size | Picture |
+|---|---|---|
+| 30 min at 8 Mbps | 1.8 GB (38 %) | 24 to 47.9 mm |
+| 1 h at 8 Mbps | 3.6 GB (77 %) | 24 to 35.1 mm |
+| 22 min at 12 Mbps | 2.0 GB (42 %) | 24 to 46.8 mm |
+
+## Plain files on a data BD-R (PS3)
+
+[Sony's list](https://manuals.playstation.net/document/en/ps3/current/video/filetypes.html) has MP4 (H.264 High Profile with
+AAC LC), MPEG-2 TS, AVCHD `.m2ts`, AVI, DivX and WMV. **MKV is not on it.** **spec**
+
+- **4 GB limit:** no official limit for discs was found. The known limit comes from FAT32 on USB sticks and the PS3's own
+  disk. A 6.7 GB `.m2ts` [played from a DVD](https://www.dvinfo.net/forum/canon-vixia-series-avchd-hdv-camcorders/110078-cant-play-hdv-ps3-when-file-hv20-8gb-size-burned-dvd-r-dl.html). **report**
+- Our Mixtape writes ISO 9660, where one extent stops at 4 GiB. Whether the PS3 reads larger files there is unknown, so
+  stay under 4 GB.
+- Data BD-Rs [do not always work](https://forum.imgburn.com/topic/18008-bd-r-25-blu-ray-burn-with-data-22-gib-does-not-work-on-ps3) on a PS3. **report**
+
+## Tools
+
+None of these is copied into our code. All run as separate programs.
+
+| Tool | Licence | Debian 13 | Use |
+|---|---|---|---|
+| [tsMuxeR](https://github.com/justdan96/tsMuxer) 2.7.0 | Apache-2.0 | no package | Makes the BDMV or AVCHD folder. Release has a static amd64 program, **no arm64**. Build it from a pinned commit in a Docker stage. An ARM build fix was merged in 2019; we have not tried it. The project is finished: no more updates |
+| ffmpeg | already in the image | amd64, arm64 | Convert, and write `.m2ts`. It cannot write the playlist, clip info and index files |
+| libbluray-bin | LGPL-2.1+ | amd64, arm64 | `bd_info`, `bd_list_titles`: tests only |
+| udftools | GPL-2+ | amd64, arm64 | `udfinfo`: tests only |
+
+Writing the playlist and clip info files ourselves would remove tsMuxeR, but it is more work and easy to get wrong.
+
+---
+
+# B) Music on a CD
+
+## How CDs are made here today
+
+- The engine (`cd-generate`, a separate GPL-3.0 program) writes an ISO of 2048-byte Mode 1 sectors. The *drive* adds sync,
+  headers, error correction, scrambling and the pit code. It is not a raw burn.
+- `_stage_cd_data_dir` always gives the engine a data folder. Without one it writes an **audio** track.
+- We burn with `xorriso -as cdrecord ... -dao -nopad`: one data track, one closed session. xorriso takes
+  [exactly one track](https://manpages.debian.org/trixie/xorriso/xorrecord.1.en.html), so it cannot do audio plus data.
+
+## The layout (B1)
+
+One session, written in one go, from the hub outwards:
+
+| Part | Length | Contents |
+|---|---|---|
+| Lead-in | | written by the drive, lists all tracks |
+| Tracks 1 to n | the album | normal audio, 44.1 kHz, 16-bit, stereo; at least 4 seconds each |
+| Gap, part 1 | 75 sectors (1 s) | silence, still audio |
+| Gap, part 2 | 150 sectors (2 s) | empty data sectors |
+| Track n+1 | the rest | picture, Mode 1 data |
+| Post-gap | 150 sectors (2 s) | empty data sectors, about 0.01 mm at the rim |
+| Lead-out | | written by the drive |
+
+- Audio and data tracks may be mixed, in any order. The gaps are required
+  ([ECMA-130, clause 20](https://ecma-international.org/wp-content/uploads/ECMA-130_2nd_edition_june_1996.pdf)). **spec**
+- **The picture must be outside, the music inside.** CD players start at the hub with track 1.
+- **The engine needs no change (guess).** Make the full-disc picture as today, then keep only the sectors from the start of
+  the picture track on. Scrambling is the same in every sector, and the interleave delay does not care about tracks.
+  The sector's place on the disc stays the same, so the picture should line up. This is what the test disc must prove.
+- No ISO 9660 files fit in the first version: a computer sees the music and a data track with no file system.
+
+## What a CD player does at the end of the music
+
+| Player | What happens | Mark |
+|---|---|---|
+| Most players since the late 1990s | They see the data flag in the disc's track list and skip or mute the track ([CD-R FAQ 2-5](https://www.cdrfaq.org/faq02.html)) | report |
+| Some older players | They ignore the flag and [play the data as screeching](https://en.wikipedia.org/wiki/Mixed-mode_CD), which can damage speakers | report |
+| Car stereos and MP3 players | Some may look at the data track first, find no files and show an error | guess |
+
+Usual mixed discs have the data *first*. We found nothing about data *last*, except that it is allowed. It has one benefit:
+the listener hears the whole album before any trouble. The app must still warn: **"Very old CD players may play loud
+noise after the last song."**
+
+## Why the other ways lose
+
+- **CD-Extra (B2).** Music in session 1, data in session 2. Players only look at the first session, so this is the safest
+  ([Blue Book](https://en.wikipedia.org/wiki/Blue_Book_(CD_standard))). But closing the first session costs about 23 MB
+  ([CD-R FAQ](https://www.cdrfaq.org/faq02.html)), a blank ring about 1 mm wide. The standard also wants Mode 2 sectors, which
+  move our bytes by 8, so the engine would have to change. Keep it as the fallback if B1 fails in the owner's players.
+- **Picture as an audio track (B3).** Technically it is even better for the picture: audio is not scrambled and we control all
+  2352 bytes of a sector, not 2048 (87 %). The CIRC interleave is still there, but it is known and the engine already has
+  such a mode. But the player plays it as noise at full volume. There is no safe trick:
+  - an audio track with the data flag set still plays on the old players that ignore the flag, and drives may refuse it
+  - audio hidden in a [pre-gap](https://en.wikipedia.org/wiki/Pregap) is heard when the disc plays through
+
+## Tools
+
+| Tool | Licence | Audio plus data in one session? |
+|---|---|---|
+| [cdrdao](https://manpages.debian.org/trixie/cdrdao/cdrdao.1.en.html) 1.2.5 | GPL-2+ | **Yes.** A text file (TOC) lists audio and Mode 1 tracks with exact gaps. Also has a laser-off run (`simulate`). **Use this** |
+| [cdrskin](https://manpages.debian.org/trixie/cdrskin/cdrskin.1.en.html) 1.5.6 | GPL-2+ | **No.** Its library says "SAO sessions with a mix of data and audio are not supported" (libburn 1.5.8, `doc/cookbook.txt`) |
+| [wodim](https://manpages.debian.org/trixie/wodim/wodim.1.en.html) 1.1.11 | GPL-2 | Its manual shows it, but it is old and unmaintained |
+| libcdio-utils 2.2.0 | GPL-3+ | `cd-info`, for tests only |
+
+All are in Debian 13 for amd64 and arm64 and run as separate programs. cdrdao would be a new burn engine next to
+xorriso and growisofs, only for this kind of disc. No raw writing is needed: the drive's normal disc-at-once mode does it.
+
+One detail: cdrdao writes a single gap per track. Put 1 s of silence at the end of the last audio track and a 2 s data gap
+(`ZERO`, then `START`) on the picture track. On the disc this is the same 3 s; only the player's clock differs. **guess**
+
+**Drive risk:** a note in cdrdao's own test files (`testtocs/data3.toc`) says one Plextor drive hung when an audio track was
+followed by a Mode 1 track. Do a laser-off run on the owner's drive before the first real burn. **report**
+
+## Album length and picture
+
+Picture runs from the given radius to 56.8 mm (built-in presets). The 3 s gap is included, the 2 s post-gap is not.
+
+| Album | 80 min CD: picture from | Ring width | Area left | 74 min CD: picture from | Area left | 80 min as CD-Extra: from |
+|---|---|---|---|---|---|---|
+| 10 min | 30.5 mm | 26.3 mm | 87 % | 30.9 mm | 86 % | 31.8 mm |
+| 20 min | 35.5 mm | 21.3 mm | 75 % | 36.2 mm | 73 % | 36.6 mm |
+| 30 min | 39.8 mm | 17.0 mm | 62 % | 40.8 mm | 59 % | 40.9 mm |
+| 40 min | 43.8 mm | 13.0 mm | 50 % | 45.0 mm | 46 % | 44.7 mm |
+| 45 min | 45.6 mm | 11.2 mm | 44 % | 46.9 mm | 39 % | 46.5 mm |
+| 50 min | 47.4 mm | 9.4 mm | 37 % | 48.8 mm | 32 % | 48.3 mm |
+| 60 min | 50.7 mm | 6.1 mm | 25 % | 52.3 mm | 19 % | 51.5 mm |
+| 70 min | 53.9 mm | 2.9 mm | 12 % | 55.6 mm | 5 % | 54.6 mm |
+| 75 min | 55.4 mm | 1.4 mm | 6 % | does not fit | | 56.1 mm |
+
+A normal 40-minute album leaves half of the disc. Above 60 minutes the app should warn that little picture is left.
+
+---
+
+# Build order
+
+One PR per line. After CD-3, and again after BD-4, burn the test disc before doing the UI.
+
+| PR | Slice | Test without a drive |
+|---|---|---|
+| **CD-1** | Turn songs into CD audio, track list, minutes and radius maths | Unit tests: lengths are whole sectors (2352 bytes), radii match the table above |
+| **CD-2** | Cut the picture track out of the full CD image, write the gaps and the cdrdao TOC file | Bytes equal the same sectors of the full image; `cdrdao show-toc`; `cd-info` on a BIN/CUE of the same layout |
+| **CD-3** | cdrdao as a burn engine, laser-off run, Docker image, `THIRD-PARTY-NOTICES.md` | Command-line tests and the mock drive |
+| **CD-4** | "Plays in a CD player" in the Mixtape tab, REST API and MCP, with the noise warning | UI and server tests on the mock drive |
+| **BD-1** | UDF 2.50 writer with nested folders, no UI | Tiny images: own reader, `udfinfo`, `bd_info`; compare with a tsMuxeR ISO |
+| **BD-2** | tsMuxeR in Docker (amd64 and arm64), rules for copy or re-encode | A 6-second clip: `ffprobe`, `bd_list_titles` |
+| **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged |
+| **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster |
+| **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive |
+
+If tsMuxeR does not build on arm64 in BD-2, offer the Blu-ray part only on amd64.
+libdvdnav is no help here, it only reads DVD-Video.
+
+# The test discs
+
+**CD: one CD-R 80.** Three quiet songs of about 3 minutes, then a bold picture from about 30 mm outwards.
+
+1. **Turn the volume right down before the last song ends**, on every player. Never use headphones.
+2. Try a newer CD player, the car stereo, and an old player if there is one.
+3. Note: do all songs play, does "next" work, what happens after song 3, is the track count 3 or 4?
+4. Look at the picture. Is it sharp and in the right place? This tests the alignment guess.
+
+**Blu-ray: one BD-R 25 GB, burned slowly.** A 5-minute 1080p film at 23.976 fps, H.264 with AC-3, in the inner ring, and a
+hologram on the rest.
+
+1. Try the PS3 first, then any stand-alone player. Does it show as a movie or as data? Does it play to the end, and can
+   you skip between chapters?
+2. If it fails, burn the same film without a hologram (tsMuxeR's own ISO). If that fails too, the player refuses
+   home-made discs and the hologram is not to blame.
+
+**Optional, cheaper, and before the BD-R: one DVD-R** with the same clip as AVCHD.
+
+# Checked so far (files only)
+
+- tsMuxeR 2.7.0 (amd64) turned a 6-second 720p H.264 and AC-3 clip into a BDMV folder, an AVCHD folder and a 5 MB ISO.
+  Reading that ISO gave the sectors in the map above, with anchors at 256, N-256 and N.
+- The UDF, AACS, ECMA-130 and BDA documents linked above were read. So were the parts of the libudfread, cdrdao and libburn sources that matter here.
+- The radius tables were calculated twice.
+
+# Not checked
+
+- Anything on a real disc, drive or player.
+- `udfinfo`, `bd_info`, `cd-info`, `cdrdao`: not installed on the research machine. Nothing was run with them.
+- tsMuxeR on arm64.
+- Whether the owner's drive accepts a mixed audio and data list from cdrdao.
+- The official Blu-ray and AVCHD books. They are not public, so we rely on the papers, on UDF and on tsMuxeR.

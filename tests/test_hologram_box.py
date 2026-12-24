@@ -100,7 +100,8 @@ def band_for(mb, zone="outer", preset="dvd-5-120mm", unit=1e6):
 
 def conflict(width=26, band=None, **kw):
     kw = {"large": False, "move_x": 0, "move_y": 0, "aspect": 1.0, **kw}
-    return server._mixtape_footprint_conflict(width=width, band=band, zone=kw.pop("zone", "outer"), **kw)
+    zone = kw.pop("zone", "outer")
+    return server._mixtape_ring_conflict(*parallax.hologram_reach(width, **kw), zone, band, "The picture overlaps", "")
 
 
 def test_the_default_size_clears_a_full_cd_but_not_900_mb():
@@ -181,20 +182,6 @@ def test_old_layouts_are_unchanged_without_full_disc():
         assert box(*args, bdr=True) == box(*args, bdr=True, full=False)
 
 
-def test_full_disc_overlap_says_the_size_that_fits():
-    outer = band_for(700)
-    msg = conflict(116, band=outer, large=True, full=True)
-    assert "overlaps the Mixtape outer data ring" in msg
-    w = parallax.widest_clear(True, 0, 0, lambda n, f: f <= outer[0] + server.MIXTAPE_OVERLAP_TOLERANCE_MM, aspect=1.0, full=True)
-    assert w is not None and 50 <= w < 116
-    assert f"fits up to {w:.0f} mm wide" in msg and "switch the data ring to the inner zone" in msg
-    assert conflict(w, band=outer, large=True, full=True) is None
-    assert conflict(w + 1, band=outer, large=True, full=True) is not None
-    # A centred picture always covers the inner ring: no size fits.
-    msg = conflict(116, band=band_for(10, zone="inner"), zone="inner", large=True, full=True)
-    assert "no size of it fits" in msg and "outer zone" in msg
-
-
 def test_no_band():
     assert conflict(band=None) is None
 
@@ -225,32 +212,3 @@ def test_client_and_server_agree_on_a_grid():
             v["width"], v["large"], v["move_x"], v["move_y"], vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"], full=v["full_disc"],
         )
         assert (g["near"], g["far"]) == pytest.approx((near, far), abs=1e-6), c
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_client_and_server_agree_on_the_widest_full_disc_picture_that_fits():
-    cases = []
-    for zone, mb, mx, my, vertical, bdr, aspect in itertools.product(
-        ("outer", "inner"), (60, 700), (0, 10), (-20, 0, 25), (False, True), (False, True), (None, 1.0, 16 / 9),
-    ):
-        if vertical and bdr:
-            continue
-        r0, r1 = band_for(mb, zone=zone)
-        v = {"width": 116, "large": True, "move_x": mx, "move_y": my, "vertical": vertical, "bdr": bdr, "full_disc": True}
-        cases.append({"v": v, "aspect": aspect, "fit": {"zone": zone, "r0": r0, "r1": r1}})
-    got = node_reach(cases)
-    tol = server.MIXTAPE_OVERLAP_TOLERANCE_MM
-    for c, g in zip(cases, got):
-        v, f = c["v"], c["fit"]
-        clear = (lambda n, x: n >= f["r1"] - tol) if f["zone"] == "inner" else (lambda n, x: x <= f["r0"] + tol)
-        want = parallax.widest_clear(True, v["move_x"], v["move_y"], clear, vertical=v["vertical"], bdr=v["bdr"], aspect=c["aspect"], full=True)
-        assert g == (None if want is None else int(want)), c
-
-
-def test_cd_ring_radii_match_between_cd_build_and_mixtape():
-    import cd_build
-
-    r0, r1, n = 24.5, 56.8, 359849
-    for lba in (0, 26, int(0.8204 * n), n - 16, n):
-        assert mixtape.lba_to_radius_mm(lba, r0, r1, n) == pytest.approx(cd_build.ring_radius_mm(lba, r0, r1, n), abs=1e-6)
-    assert cd_build.ring_radius_mm(0.8204 * n, r0, r1, n) == pytest.approx(52.48, abs=0.01)

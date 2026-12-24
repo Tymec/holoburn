@@ -6966,7 +6966,49 @@ function isPreviewModalOpen() {
   return !!(modal && !modal.classList.contains("hidden"));
 }
 
+// A generator's settings as the disc gets them: the picture is made to fit beside the Mixtape's files. `fit(space)`
+// gives the changed settings, or null when there is too little room. Returns { used, space, failed }, without a space
+// when no files go on this disc. The server does the same (parallax.py fit_hologram, fit_placed, zoetrope_band).
+const mixtapeFits = new Map(); // per form, the last one: drawing asks often
+function fitBesideFiles(form, asked, parts, fit) {
+  const space = window.mixtapeSpace?.(form);
+  if (!space) return { used: asked };
+  const key = JSON.stringify([asked, parts, space]);
+  const last = mixtapeFits.get(form);
+  if (last?.key === key) return last.fitted;
+  const got = fit(space);
+  const fitted = { used: got ? { ...asked, ...got } : asked, space, failed: !got };
+  mixtapeFits.set(form, { key, fitted });
+  return fitted;
+}
+
+// What was changed, for the user: "" when nothing was. `middle`: the picture lies over the disc centre.
+function fitNote(asked, { used, space, failed }, middle) {
+  if (!space || failed) return "";
+  const mm = (n) => String(Math.round(n * 10) / 10);
+  const notes = [];
+  if (mm(used.width) !== mm(asked.width)) notes.push(`Picture ${mm(used.width)} mm wide instead of ${mm(asked.width)}, to fit beside the files.`);
+  else if (used.move_x !== asked.move_x || used.move_y !== asked.move_y) notes.push("Picture moved a little, to fit beside the files.");
+  if (middle && space.lo > 0) notes.push("The files take the middle of the picture.");
+  return notes.join(" ");
+}
+
+const isBdrHologram = () => isBdrPresetId($("#form-hologram")?.querySelector('[name="preset"]')?.value || "");
+// Test patches always have the engine's own 50 mm at 12 o'clock.
+const PATCHES_BOX = { width: 50, large: false, full_disc: false, move_x: 0, move_y: 0, vertical: false, bdr: false };
+function holoFit(v) {
+  const place = ({ width, large, full_disc, move_x, move_y, vertical }) => ({ width, large, full_disc, move_x, move_y, vertical, bdr: isBdrHologram() });
+  if (v.mode === "test-patches") {
+    return fitBesideFiles("form-hologram", {}, "patches", (space) => (isClear(holoReach(PATCHES_BOX, 1), space) ? {} : null));
+  }
+  const aspect = holoPicAspect(v), asked = place(v);
+  return fitBesideFiles("form-hologram", asked, aspect || 0, (space) => fitHologram(space, asked, aspect));
+}
+
 function drawDiscCanvas(discCanvas, sizeInfoEl, v) {
+  const fitted = holoFit(v);
+  v = { ...v, ...fitted.used };
+  v.unfit = fitted.failed;
   return asLedInput(() => paintDiscCanvas(discCanvas, sizeInfoEl, v));
 }
 
@@ -7222,7 +7264,7 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
   }
 
   if (discGrid.show) drawDiscGrid(dctx, cx, cy, pxPerMm, v.vertical);
-  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { reach: holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v)), label: discCanvas.id !== "preview-disc-canvas" }) || null;
+  const mixOverlap = window.drawMixtapeRingOverlay?.(dctx, cx, cy, pxPerMm, { form: "form-hologram", failed: v.unfit, label: discCanvas.id !== "preview-disc-canvas" }) || null;
 
   if (!v.no_test && !opticalOn) {
     dctx.fillStyle = T.test;
@@ -7249,11 +7291,12 @@ function paintDiscCanvas(discCanvas, sizeInfoEl, v) {
       : v.full_disc ? " (Full disc, experimental)"
       : v.large ? " (Large)" : "";
     const spot = v.move_x || v.move_y ? ` @ X ${v.move_x || 0}, Y ${v.move_y || 0} mm` : vBox ? " @ 3 o'clock" : " @ 12 o'clock";
+    const fitted = fitNote(getHoloFormVals(), { used: v, space: v.unfit === undefined ? null : {}, failed: v.unfit });
     const size = vBox ? `${vBox.wMm.toFixed(0)} × ${vBox.hMm.toFixed(0)}`
       : Math.abs(boxWMm - boxHMm) < 0.5 ? boxWMm.toFixed(0) : `${boxWMm.toFixed(0)} × ${boxHMm.toFixed(0)}`;
     const reliefNote = isSplatDepth() ? " · Preview shows true 3D views; the burn is a flatter relief" : "";
     const refused = fit ? ringRefusal(v.mode === "model" ? 1 : pic?.aspect, v.vertical, isBdrDisc) : "";
-    sizeInfoEl.textContent = refused || `~${size} mm${where || spot}` + reliefNote;
+    sizeInfoEl.textContent = refused || `~${size} mm${where || spot}${fitted ? " · made to fit beside the Mixtape files" : ""}` + reliefNote;
     const warns = [];
     if (!refused && !fit) {
       const { near, far } = holoReach({ ...v, bdr: isBdrDisc }, holoPicAspect(v));
@@ -8580,6 +8623,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
   const W = canvas.width, H = canvas.height;
   const cx = W / 2, cy = H / 2;
   const pxPerMm = (W * 0.46) / 60;
+  const fitted = tiltFit();
 
   const T = pvTok();
   const pal = getDiscPalette("");
@@ -8617,10 +8661,9 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     const threshRaw = form.querySelector('[name="threshold"]')?.value;
     const hasThresh = threshRaw !== "" && threshRaw != null && !Number.isNaN(parseFloat(threshRaw));
     const thresh = hasThresh ? Math.max(0, Math.min(1, parseFloat(threshRaw))) * 255 : null;
-    const tw = Math.max(15, Math.min(240, parseFloat(form.querySelector('[name="width"]')?.value || "116") || 116));
-    const rot = (parseFloat(form.querySelector('[name="rotate"]')?.value || "0") || 0) * Math.PI / 180;
-    const mx = parseFloat(form.querySelector('[name="move_x"]')?.value || "0") || 0;
-    const my = parseFloat(form.querySelector('[name="move_y"]')?.value ?? "-41");
+    const { width, rotate, move_x: mx, move_y: my } = fitted.used;
+    const tw = Math.max(15, Math.min(TILT_MAX_WIDTH_MM, width));
+    const rot = rotate * Math.PI / 180;
     const sz = Math.max(20, Math.round(tw * pxPerMm));
     const rawGrat = mediaKindForForm(form) === "bdr" ? "" : (form.querySelector('[name="gratings"]')?.value || "").trim(); // BD-R carriers are fixed
     const customCodes = rawGrat
@@ -8640,7 +8683,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
     ctx.arc(cx, cy, 24 * pxPerMm, 0, Math.PI * 2, true);
     ctx.clip("evenodd");
     const picX = cx + mx * pxPerMm;
-    const picY = cy - (41 + (Number.isFinite(my) ? my : -41)) * pxPerMm;
+    const picY = cy - (41 + my) * pxPerMm;
     ctx.translate(picX, picY);
     ctx.rotate(rot);
     ctx.drawImage(off, -sz / 2, -sz / 2);
@@ -8675,7 +8718,7 @@ function drawTiltToCanvas(canvas, infoEl, angleEl) {
       viewDistCm: 40,
     });
   }
-  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: tiltFormReach() });
+  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { form: "form-tilt", failed: fitted.failed });
   if (infoEl) addStageWarn(infoEl, mixOverlap);
 }
 
@@ -8688,15 +8731,31 @@ function addStageWarn(el, text) {
   el.append(warn);
 }
 
-// The nearest and farthest point the Tilt pictures cover (square until pictures are loaded).
-function tiltFormReach() {
+// The Tilt form's size and place, 0 or the default for an empty field.
+function tiltLayout() {
   const num = (n, d) => {
     const x = parseFloat($("#form-tilt")?.querySelector(`[name="${n}"]`)?.value);
     return Number.isFinite(x) ? x : d;
   };
-  const v = { width: num("width", 116), move_x: num("move_x", 0), move_y: num("move_y", -41), rotate: num("rotate", 0) };
+  return { width: num("width", 116), move_x: num("move_x", 0), move_y: num("move_y", -41), rotate: num("rotate", 0) };
+}
+function tiltAspects() { // square until pictures are loaded
   const imgs = tiltPreviewState.images.filter(Boolean);
-  const all = (imgs.length ? imgs : [null]).map((img) => tiltReach(v, img && img.width / (img.height || 1)));
+  return imgs.length ? imgs.map((img) => img.width / (img.height || 1)) : [1];
+}
+function tiltFit() {
+  const asked = tiltLayout(), aspects = tiltAspects();
+  return fitBesideFiles("form-tilt", asked, aspects, (space) => {
+    const { width, move_x, move_y, rotate } = asked;
+    const got = fitPlaced(space, { width, cx: move_x, cy: 41 + move_y, rotate, aspects, maxWidth: TILT_MAX_WIDTH_MM });
+    return got && { width: got.width, move_x: got.cx, move_y: roundMm(got.cy - 41) };
+  });
+}
+
+// The nearest and farthest point the Tilt pictures cover, as the form gives them.
+function tiltFormReach() {
+  const v = tiltLayout();
+  const all = tiltAspects().map((a) => tiltReach(v, a));
   return { near: Math.min(...all.map((r) => r.near)), far: Math.max(...all.map((r) => r.far)) };
 }
 
@@ -9152,13 +9211,23 @@ function getProcessedZoeRing() {
 
 const ZOE_MAX_FRAMES = 120; // server.py ZOETROPE_MAX_FRAMES
 
-// The ring the Zoetrope frames fill: shape and number from the last preview, square until one is loaded.
-function zoeFormReach() {
+// The Zoetrope frames: shape and number from the last preview, square until one is loaded.
+function zoeFrames() {
   const asked = parseInt($("#form-zoetrope")?.querySelector('[name="frames"]')?.value || "16", 10) || 16;
   const n = Math.max(6, Math.min(ZOE_MAX_FRAMES, asked));
   const src = zoeState.img ? zoeState.source : null;
-  return zoetropeReach(src?.max ? Math.min(n, src.max) : n, src?.aspect);
+  return { n: src?.max ? Math.min(n, src.max) : n, aspect: src?.aspect };
 }
+// The ring they fill at their full size.
+function zoeFormReach() {
+  const { n, aspect } = zoeFrames();
+  return zoetropeReach(n, aspect);
+}
+function zoeFit() {
+  const { n, aspect } = zoeFrames();
+  return fitBesideFiles("form-zoetrope", zoetropeReach(n, aspect), [n, aspect || 0], (space) => zoetropeReach(n, aspect, space));
+}
+const zoeSpaceKey = () => JSON.stringify(window.mixtapeSpace?.("form-zoetrope") || null);
 
 function drawZoetropeCanvas() {
   return asLedInput(() => paintZoetropeCanvas());
@@ -9293,7 +9362,7 @@ function paintZoetropeCanvas() {
       view: { zoom, panX: zoeState.panX, panY: zoeState.panY },
     });
   }
-  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { reach: zoeFormReach() });
+  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { form: "form-zoetrope", failed: zoeFit().failed });
   for (const id of ["#btn-zoe-spin", "#zoe-spin-speed", "#zoe-slit-toggle"]) {
     const el = $(id);
     if (el) el.disabled = !zoeState.img;
@@ -9307,6 +9376,8 @@ function paintZoetropeCanvas() {
     }
   }
   window.syncGeneratorMixtapeBars?.();
+  // The server draws the frames: ask again when the Mixtape leaves another space for them.
+  if (zoeState.live && zoeState.spaceKey !== zoeSpaceKey()) renderZoetropePreview();
 
   // Subtle preset & geometry indicator at bottom-left of canvas
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -9327,6 +9398,12 @@ async function renderZoetropePreview() {
   zoeState.live = true;
   badge.textContent = "Rendering…";
   const fd = new FormData(form);
+  const space = window.mixtapeSpace?.("form-zoetrope");
+  zoeState.spaceKey = zoeSpaceKey();
+  if (space) {
+    fd.set("free_inner", String(space.lo));
+    if (space.outer) fd.set("free_outer", String(space.hi));
+  }
   try {
     const res = await fetch("/api/preview/zoetrope", { method: "POST", body: fd });
     if (!res.ok) throw new Error((await res.json()).detail || "Preview failed");
@@ -9414,6 +9491,22 @@ function art2dLayout() {
   };
 }
 
+// The layout as the disc gets it: made smaller or moved beside the Mixtape's files.
+function art2dFit() {
+  const o = art2dLayout();
+  const img = art2dPreviewState.img;
+  const aspect = img ? (img.naturalWidth || img.width) / ((img.naturalHeight || img.height) || 1) : 1;
+  const asked = { width: o.width, move_x: o.moveX, move_y: o.moveY };
+  return fitBesideFiles("form-art2d", asked, [o.rotate, o.repeat, aspect], (space) => {
+    const got = fitPlaced(space, { width: o.width, cx: o.moveX, cy: o.moveY, rotate: o.rotate, aspects: [aspect], cover: o.repeat === "grid" });
+    return got && { width: got.width, move_x: got.cx, move_y: got.cy };
+  });
+}
+function art2dFittedLayout() {
+  const o = art2dLayout(), { used } = art2dFit();
+  return { ...o, width: used.width, moveX: used.move_x, moveY: used.move_y, gap: (o.gap * used.width) / o.width };
+}
+
 // Same layout as app/art_layout.py, which draws the disc picture: change both together.
 // mm from the disc centre, x right, y up, rotation clockwise.
 function artPlacements(picW, picH, o) {
@@ -9440,7 +9533,7 @@ function artPlacements(picW, picH, o) {
 // The laid-out picture as the laser will etch it, on a square spanning squareMm (115 on CD, else 120), cached: zooming and panning redraw often.
 function getEtchedArt2d(img, sz, invert, squareMm = 120) {
   const light = pvTok().light;
-  const layout = art2dLayout();
+  const layout = art2dFittedLayout();
   // A DVD shows greys only with Grey shades on (app/art_layout.py): otherwise the disc is lit or dark at grey 128.
   const form = $("#form-art2d");
   const solid = !isBdrPresetId(form?.querySelector('[name="preset"]')?.value || "") && !form?.querySelector('[name="shades"]')?.checked;
@@ -9582,7 +9675,7 @@ function paintArt2dPreview() {
       view: { zoom, panX, panY },
     });
   }
-  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm);
+  const mixOverlap = window.drawMixtapeRingOverlay?.(ctx, cx, cy, pxPerMm, { form: "form-art2d", failed: art2dFit().failed });
   const info = $("#art2d-preview-info");
   const art = art2dPreviewState.img;
   if (info) {
@@ -17412,13 +17505,15 @@ function toggleOpticalTurntable() {
   const mixtapeBandText = (bands) => bands.map((b) => `${b.r0}–${b.r1} mm`).join(" + ");
   const zoneName = (z) => (z === "both" ? "Both Rings" : z === "inner" ? "Inner Hub" : "Outer Rim");
 
-  // The data ring a picture overlaps, or undefined (mirrors _mixtape_ring_conflict on the server).
-  // reach = { near, far } from holoReach.
-  function holoBoxOverlap(reach, bands) {
-    return bands.find((b) => (b.zone === "outer"
-      ? reach.far > b.r0 + MIXTAPE_OVERLAP_TOLERANCE_MM
-      : reach.near < b.r1 - MIXTAPE_OVERLAP_TOLERANCE_MM));
-  }
+  // The ring the files leave free on the disc of a generator form, null when that disc gets no files.
+  window.mixtapeSpace = (form) => {
+    const lay = mixtapeState.layout;
+    const own = mixtapeGenSeed === mixtapeState.enabled ? mixtapeGenEnabled[form] : undefined;
+    if (!(own ?? mixtapeState.enabled) || !(mixtapeState.files.length || mixtapeState.include_guide)) return null;
+    if (!lay || !lay.fits || lay.limit_error) return null;
+    const bands = mixtapeBands(lay);
+    return bands.length ? freeSpace(bands, Number(lay.r_outer_mm) || 58, !!mixtapeState.dvd_player) : null;
+  };
 
   // The most MB each ring can hold without touching a picture that reaches from near to far (mirrors ring_room).
   function mixtapeRingRoom(lay, near, far) {
@@ -17452,51 +17547,45 @@ function toggleOpticalTurntable() {
     return `Without touching the picture on the ${name} tab: the outer ring holds up to ${room.outer_mb} MB, the inner ring up to ${room.inner_mb} MB.`;
   }
 
-  // Why the Hologram form can't carry Mixtape right now (null when it can).
-  function holoMixtapeConflict() {
-    const f = $("#form-hologram");
-    if (!f) return null;
-    const v = getHoloFormVals(); // copies are turned around the hub, so each one reaches as far as the first
-    const lay = mixtapeState.layout;
-    const bands = mixtapeBands(lay);
-    if (!bands.length) return null;
-    const hv = { ...v, bdr: isBdrPresetId(activePresetId()) };
-    const aspect = holoPicAspect(v);
-    if (!holoBoxOverlap(holoReach(hv, aspect), bands)) return null;
-    if (!v.full_disc) return "Mixtape needs the hologram clear of the data ring: shrink or move it, or switch zone.";
-    const w = holoFullDiscFit(hv, aspect, (reach) => !holoBoxOverlap(reach, bands));
-    if (lay.zone === "both") {
-      return w === null
-        ? "Mixtape needs the hologram clear of both data rings. No size of a full-disc picture fits between them: use one ring, or pick a 12 o'clock size."
-        : `Mixtape needs the hologram clear of both data rings. A full-disc picture fits up to ${w} mm wide, or use one ring.`;
+  // How a generator's picture fits beside the files: { note, conflict }, both "" when there is nothing to say.
+  function pictureFit(key) {
+    let asked, fitted, middle = false;
+    if (key === "form-hologram") {
+      if (!$("#form-hologram")) return { note: "", conflict: "" };
+      asked = getHoloFormVals();
+      fitted = holoFit(asked);
+      if (asked.mode === "test-patches") {
+        return { note: "", conflict: fitted.failed ? "The test patches have a fixed size and need the space the files take. Remove Mixtape files, or switch the data ring zone." : "" };
+      }
+      middle = holoReach(asked, holoPicAspect(asked)).near <= 0;
+    } else if (key === "form-tilt") {
+      if (!tiltPreviewState.images.some(Boolean)) return { note: "", conflict: "" };
+      asked = tiltLayout();
+      fitted = tiltFit();
+      middle = tiltFormReach().near <= 0;
+    } else if (key === "form-art2d") {
+      const o = art2dLayout();
+      asked = { width: o.width, move_x: o.moveX, move_y: o.moveY };
+      fitted = art2dFit();
+      middle = o.repeat === "grid" || placedReach(o.width, o.moveX, o.moveY, o.rotate, 1).near <= 0;
+    } else {
+      fitted = zoeFit();
+      const smaller = fitted.space && !fitted.failed && fitted.used.near - zoeFormReach().near !== 0;
+      if (!fitted.failed) return { note: smaller ? "Frames made smaller, to fit beside the files." : "", conflict: "" };
     }
-    const other = lay.zone === "inner" ? "outer" : "inner";
-    return w === null
-      ? `Mixtape needs the hologram clear of the data ring. A full-disc picture covers the middle of the disc, so no size of it fits: switch the data ring to the ${other} zone, or pick a 12 o'clock size.`
-      : `Mixtape needs the hologram clear of the data ring. A full-disc picture fits up to ${w} mm wide, or switch the data ring to the ${other} zone.`;
-  }
-
-  // Why the Tilt or Zoetrope form can't carry Mixtape right now (null when it can).
-  function ringMixtapeConflict(key) {
-    const lay = mixtapeState.layout;
-    const bands = mixtapeBands(lay);
-    if (!bands.length) return null;
-    // No picture yet: nothing covers the ring.
-    if (key === "form-tilt" && !tiltPreviewState.images.some(Boolean)) return null;
-    const reach = key === "form-tilt" ? tiltFormReach() : zoeFormReach();
-    if (!holoBoxOverlap(reach, bands)) return null;
-    if (key === "form-tilt") return "Not added to this disc: the picture covers the data ring. Shrink or move it, or switch zone.";
-    if (lay.zone === "both") return "Mixtape needs the frames clear of both data rings: use one ring, use more ring frames, or remove Mixtape files.";
-    return lay.zone === "inner"
-      ? "Mixtape needs the frames clear of the data ring: use more ring frames, remove Mixtape files, or switch zone."
-      : "Mixtape needs the frames clear of the data ring: switch the data ring to the inner zone.";
+    if (!fitted.failed) return { note: fitNote(asked, fitted, middle), conflict: "" };
+    const { lo, hi } = fitted.space;
+    return {
+      note: "",
+      conflict: `Too little room is left for this picture: only ${Math.max(lo, RING_INNER_MM).toFixed(1)}–${hi.toFixed(1)} mm is free. Remove Mixtape files, or put them in another data ring.`,
+    };
   }
 
   // The same check for the generator tab used last, for the Mixtape tab's own badge.
   function mixtapePictureConflict() {
     const tab = window.lastPictureTab || "hologram";
     try {
-      return tab === "hologram" ? holoMixtapeConflict() : ringMixtapeConflict(`form-${tab}`);
+      return pictureFit(`form-${tab}`).conflict || null;
     } catch (_) { return null; }
   }
 
@@ -17507,10 +17596,8 @@ function toggleOpticalTurntable() {
 
   // Overlay rendered directly on Hologram / Tilt / Zoetrope disc canvases when Mixtape is active
   window.drawMixtapeRingOverlay = function drawMixtapeRingOverlay(ctx, cx, cy, pxPerMm, opts) {
-    if (!hasActiveMixtapeData() || !mixtapeState.layout) return null;
-    const lay = mixtapeState.layout;
-    const bands = mixtapeBands(lay);
-    if (!bands.length) return null;
+    if (!window.mixtapeSpace(opts.form)) return null;
+    const bands = mixtapeBands(mixtapeState.layout);
 
     for (const band of bands) {
       const r0 = band.r0 * pxPerMm;
@@ -17534,7 +17621,7 @@ function toggleOpticalTurntable() {
       ctx.stroke();
       ctx.setLineDash([]);
 
-      if (opts?.label !== false) {
+      if (opts.label !== false) {
         // Compact label at 6 o'clock (bottom) so it never covers 12 o'clock holograms
         const midR = (r0 + r1) * 0.5;
         const labelY = cy + Math.max(r0 + 8, Math.min(r1 - 4, midR));
@@ -17555,12 +17642,7 @@ function toggleOpticalTurntable() {
       ctx.restore();
     }
 
-    // Optional hologram bounding-box radial overlap check
-    if (opts && opts.reach) {
-      const hit = holoBoxOverlap(opts.reach, bands);
-      if (hit) return `⚠ Overlaps Mixtape ${hit.zone} ring (${hit.r0.toFixed(1)}–${hit.r1.toFixed(1)} mm): Mixtape is blocked`;
-    }
-    return null;
+    return opts.failed ? "⚠ Too little room beside the Mixtape files: they are left out" : null;
   };
 
   function drawMixtapeDiscCanvas() {
@@ -17876,10 +17958,9 @@ function toggleOpticalTurntable() {
     $$("[data-mixtape-bar]").forEach((bar) => {
       const key = mixtapeBarKey(bar);
       if (!(key in mixtapeGenEnabled)) mixtapeGenEnabled[key] = !!mixtapeState.enabled;
+      const fit = pictureFit(key);
       // Files the ring limits refuse block every generator, like the server does.
-      const conflict = dvdMixtapeConflict(bar) || (lay && !lay.fits ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || (key === "form-hologram" ? holoMixtapeConflict()
-        : key === "form-tilt" || key === "form-zoetrope" ? ringMixtapeConflict(key)
-        : null);
+      const conflict = dvdMixtapeConflict(bar) || (lay && !lay.fits ? "Mixtape files are too big for this disc. Remove files or pick a larger preset." : null) || lay?.limit_error || fit.conflict;
       const on = !conflict && mixtapeGenEnabled[key]; // the user's own choice stays for when the conflict is gone
       if (typeof lockBdrBand === "function") lockBdrBand(bar.closest("form"), on && effN > 0 && ["outer", "both"].includes(mixtapeState.zone));
       bar.classList.toggle("is-blocked", !!conflict);
@@ -17890,9 +17971,7 @@ function toggleOpticalTurntable() {
       if (hid) hid.value = on ? "true" : "false";
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (chk) chk.checked = on;
-      // 2D Art fills the disc, so it isn't blocked: it only says what the data ring costs.
-      const replaces = key === "form-art2d" && on && mixtapeBands(lay).length > 0;
-      bar.classList.toggle("is-warning", replaces);
+      bar.classList.toggle("is-warning", on && !!fit.note);
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
         const dropped = conflict && mixtapeGenEnabled[key] && effN > 0;
@@ -17912,7 +17991,7 @@ function toggleOpticalTurntable() {
         } else {
           sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"}`;
         }
-        if (replaces) sum.textContent += " · The data ring replaces that part of the picture.";
+        if (on && fit.note) sum.textContent += ` · ${fit.note}`;
       }
     });
   }
@@ -18842,6 +18921,7 @@ function toggleOpticalTurntable() {
       const bar = e.target.closest("[data-mixtape-bar]");
       if (bar) mixtapeGenEnabled[mixtapeBarKey(bar)] = e.target.checked;
       syncGeneratorMixtapeBars();
+      redrawAllDiscPreviews(); // the pictures get smaller or bigger again
     });
   });
   $("#form-hologram")?.addEventListener("input", (e) => {

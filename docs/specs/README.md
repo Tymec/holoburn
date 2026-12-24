@@ -12,5 +12,6 @@ The specs are the contract for how HoloBurn behaves and looks. The code implemen
 | [`native-desktop.md`](native-desktop.md) | Research: what stops HoloBurn running natively on Windows and macOS without Docker, how it could burn, packaging, options and a staged plan; not built yet |
 | [`mock-drive.md`](mock-drive.md) | Mock drive (`HOLOBURN_MOCK=1`), seed scenarios, fake assets, laser-off test burns, Drive Setup wizard and the bug-bash guide; not built yet |
 | [`dvd-player-mixtape.md`](dvd-player-mixtape.md) | A Mixtape that also plays in a DVD player: sector map, UDF bridge, formats, sizes; backend core built, no UI yet |
+| [`native-playback.md`](native-playback.md) | Discs that also play in a normal player: a movie on Blu-ray or DVD, an audio CD with a picture, PC games as folders; build order and what must be tested in a real player; not built yet |
 
 The product roadmap is tracked separately. Hardware notes are in [`../drives.toml`](../drives.toml).

@@ -19,7 +19,7 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -6231,6 +6231,23 @@ async def generate_hologram(
             )
         width, move_x, move_y = parallax.ring_placement(hologram_aspect or 1.0, vertical=vertical)
         large = True
+    patches = mode == "test-patches"  # the engine uses its own 50 mm at 12 o'clock, which can't be made smaller
+    mix_spec, space, picture_fit = None, None, None
+    if mixtape_enabled:
+        covered = (
+            *parallax.hologram_reach(50.0, False, 0.0, 0.0, aspect=1.0), "The hologram overlaps",
+            "Remove Mixtape files, or switch the data ring zone.",
+        ) if patches else None
+        mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True, covered=covered)
+        space = _mixtape_space(mix_spec)
+    asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
+    if space and not patches:
+        fitted = parallax.fit_hologram(
+            space, width, large, move_x, move_y, vertical=vertical, bdr=use_bdr, aspect=hologram_aspect, full=full_disc,
+            limits=gen_limits.hologram_moves(bdr=use_bdr, vertical=vertical, full=full_disc),
+        )
+        width, move_x, move_y = _fitted_or_400(fitted, space)
+        picture_fit = _picture_fit(asked, {"width": width, "move_x": move_x, "move_y": move_y}, space)
     disc_width, (disc_x, disc_y), disc_swap = width, (move_x, move_y), swap
     vertical_meta: Optional[dict[str, Any]] = None
     if vertical and frame_render is not None:
@@ -6332,9 +6349,11 @@ async def generate_hologram(
         "width": width, "large": large, "move_x": move_x, "move_y": move_y,
         "vertical": vertical, "bdr": use_bdr, "aspect": hologram_aspect, "full": full_disc,
     }
-    if mode == "test-patches":  # no size or placement is passed on: the engine uses its own 50 mm at 12 o'clock
+    if patches:  # no size or placement is passed on
         footprint.update(width=50.0, large=False, move_x=0.0, move_y=0.0)
-    out_meta["picture"] = _picture_record(parallax.hologram_reach(**footprint), copies)
+    out_meta["picture"] = _picture_record(_picture_beside_data(parallax.hologram_reach(**footprint), space, mix_spec), copies)
+    if picture_fit:
+        out_meta["picture_fit"] = picture_fit
     (out_dir / "meta.json").write_text(
         json.dumps(out_meta, indent=2),
         encoding="utf-8",
@@ -6367,12 +6386,12 @@ async def generate_hologram(
             "distance": distance,
             "patterns": patterns,
             "off_mode": off_mode,
-            "width": width,
+            "width": asked["width"],
             "large": large,
             "full_disc": full_disc,
             "fit_ring": fit_ring,
-            "move_x": move_x,
-            "move_y": move_y,
+            "move_x": asked["move_x"],
+            "move_y": asked["move_y"],
             "copies": copies,
             "upright_bottom": upright_bottom,
             "parallax_axis": parallax_axis,
@@ -6416,14 +6435,8 @@ async def generate_hologram(
         job_meta["vertical_parallax"] = vertical_meta
     if use_bdr:
         job_meta["bdr_note"] = BDR_UNTESTED
-    mix_spec = (
-        _prepare_mixtape_splice_spec(
-            out_dir, out_iso, preset, slug, form_enabled=True,
-            footprint=footprint,
-        )
-        if mixtape_enabled
-        else None
-    )
+    if picture_fit:
+        job_meta["picture_fit"] = picture_fit
     if mix_spec:
         job_meta["mixtape_splice"] = mix_spec
 
@@ -6544,15 +6557,14 @@ def _place_tilt_image(
 def _tilt_reach(width_mm: float, move_x_mm: float, move_y_mm: float, rotate_deg: float, aspect: Optional[float]) -> tuple[float, float]:
     """(nearest, farthest) distance in mm from the disc centre of a picture placed by _place_tilt_image.
     `aspect` is width / height; None counts as square, which reaches the farthest either way."""
-    box = max(15.0, min(TILT_MAX_WIDTH_MM, width_mm))
-    a = aspect or 1.0
-    half_w, half_h = box * min(1.0, a) / 2, box * min(1.0, 1 / a) / 2
-    # The disc centre as seen from the picture: its middle is at (move_x, 41 + move_y), turned clockwise.
-    t = math.radians(rotate_deg)
-    x, y = -move_x_mm, -(41.0 + move_y_mm)
-    x, y = x * math.cos(t) - y * math.sin(t), x * math.sin(t) + y * math.cos(t)
-    near = math.hypot(max(0.0, abs(x) - half_w), max(0.0, abs(y) - half_h))
-    return near, math.hypot(abs(x) + half_w, abs(y) + half_h)
+    return parallax.placed_reach(width_mm, move_x_mm, 41.0 + move_y_mm, rotate_deg, aspect, max_width=TILT_MAX_WIDTH_MM)
+
+
+def _viewed_aspect(src: Path) -> Optional[float]:
+    try:
+        return parallax.viewed_aspect(src)
+    except (OSError, ValueError):
+        return None
 
 
 @app.post("/api/generate/tilt")
@@ -6648,31 +6660,28 @@ async def generate_tilt(
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     engine_preset, iso_sectors = (preset, None) if use_bdr else _engine_preset(preset)  # leaves the disc ID strip free
     cmd = [] if use_bdr else ["holostudio3d", "tilt-image", "--out", str(out_iso), "--preset", engine_preset]
-    placed_paths: list[Path] = []
-    slots: list[int] = []
-    reaches: list[tuple[float, float]] = []
-
-    def reach_of(src: Path) -> tuple[float, float]:
-        try:
-            aspect: Optional[float] = parallax.viewed_aspect(src)
-        except (OSError, ValueError):
-            aspect = None
-        return _tilt_reach(width, move_x, move_y, rotate, aspect)
-
+    pictures: list[tuple[int, Path]] = []
     for idx, (up, smp_path) in enumerate(zip(uploads, resolved_samples), start=1):
         if up and up.filename:
             p = await save_upload(up, up_dir, f"img{idx}")
-            reaches.append(reach_of(p))
-            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
-            placed_paths.append(p)
-            slots.append(idx)
+            pictures.append((idx, p))
         elif smp_path:
             p = up_dir / f"img{idx}{smp_path.suffix.lower()}"
             shutil.copy2(smp_path, p)
-            reaches.append(reach_of(p))
-            p = _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate)
-            placed_paths.append(p)
-            slots.append(idx)
+            pictures.append((idx, p))
+    aspects = [_viewed_aspect(p) for _, p in pictures]
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    space, picture_fit = _mixtape_space(mix_spec), None
+    asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
+    if space:
+        fitted = parallax.fit_placed(space, width, move_x, 41.0 + move_y, rotate, aspects, max_width=TILT_MAX_WIDTH_MM)
+        width, move_x, cy = _fitted_or_400(fitted, space)
+        move_y = round(cy - 41.0, 2)
+        picture_fit = _picture_fit(asked, {"width": width, "move_x": move_x, "move_y": move_y}, space)
+    slots = [idx for idx, _ in pictures]
+    placed_paths = [
+        _place_tilt_image(p, width, move_x, move_y, dest_dir=up_dir, out_stem=f"img{idx}", rotate_deg=rotate) for idx, p in pictures
+    ]
     if parallax_axis == "vertical":
         # The placed 120 mm canvas is what the user sees on the turned disc: turn it whole.
         try:
@@ -6704,8 +6713,11 @@ async def generate_tilt(
             pass
     if any(slot_lib_ids):
         tilt_meta["library_item_ids"] = list(slot_lib_ids)
+    reaches = [_tilt_reach(width, move_x, move_y, rotate, a) for a in aspects]
     reach = (min(n for n, _ in reaches), max(f for _, f in reaches))
-    tilt_meta["picture"] = _picture_record(reach)
+    tilt_meta["picture"] = _picture_record(_picture_beside_data(reach, space, mix_spec))
+    if picture_fit:
+        tilt_meta["picture_fit"] = picture_fit
     (out_dir / "meta.json").write_text(
         json.dumps(tilt_meta, indent=2),
         encoding="utf-8",
@@ -6720,9 +6732,7 @@ async def generate_tilt(
         "library_item_name": tilt_meta.get("library_item_name") or None,
         "params": {
             "preset": preset,
-            "width": width,
-            "move_x": move_x,
-            "move_y": move_y,
+            **asked,
             "rotate": rotate,
             "parallax_axis": parallax_axis,
             "gratings": gratings or "",
@@ -6748,17 +6758,8 @@ async def generate_tilt(
         tilt_job_meta["vertical_parallax"] = {"kind": "tilt"}
     if use_bdr and image_count > 1:
         tilt_job_meta["bdr_note"] = BDR_UNTESTED
-    mix_spec = (
-        _prepare_mixtape_splice_spec(
-            out_dir, out_iso, preset, slug, form_enabled=True,
-            covered=(
-                *reach, "The picture overlaps",
-                "Shrink or move the picture clear of the ring, or switch the data ring zone.",
-            ),
-        )
-        if mixtape_enabled
-        else None
-    )
+    if picture_fit:
+        tilt_job_meta["picture_fit"] = picture_fit
     if mix_spec:
         tilt_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -6940,6 +6941,16 @@ async def generate_art2d(
             raise HTTPException(status_code=400, detail="Could not read the picture. Save it as PNG or JPG and pick it again.")
         width, move_x, move_y, rotate = math.floor(max(ring_w, ring_h) * 100) / 100, 0.0, round(move_y, 2), 0.0
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    space, picture_fit, drawn_gap = _mixtape_space(mix_spec), None, repeat_gap
+    asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
+    if space:
+        fitted = parallax.fit_placed(space, width, move_x, move_y, rotate, [_viewed_aspect(img_p)], cover=repeat == "grid")
+        drawn_width, move_x, move_y = _fitted_or_400(fitted, space)
+        drawn_gap, width = repeat_gap * drawn_width / width, drawn_width
+        picture_fit = _picture_fit(asked, {"width": width, "move_x": move_x, "move_y": move_y}, space)
+        if repeat != "grid":
+            _picture_beside_data(parallax.placed_reach(width, move_x, move_y, rotate, _viewed_aspect(img_p)), space, mix_spec)
     # The encoder maps a square picture onto the disc: draw the layout into one, as the preview shows it.
     disc_img = img_p
     try:
@@ -6947,13 +6958,12 @@ async def generate_art2d(
             canvas_mm = cd_build.CD_CANVAS_MM if use_cd else 120.0 if use_bdr else 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
             disc_img = await asyncio.to_thread(
                 art_layout.compose, img_p, up_dir / "art-disc.png", canvas_mm=canvas_mm, width=width,
-                move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=repeat_gap,
+                move_x=move_x, move_y=move_y, rotate=rotate, repeat=repeat, count=repeat_count, gap=drawn_gap,
                 shades=shades and not use_bdr and not use_cd,  # CD takes the greys as 4 tone levels
             )
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=f"Could not lay out the picture: {exc}")
     media_type = "cd" if use_cd else "bdr" if use_bdr else "dvd"
-    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     cd_extra: dict[str, Any] = {}
     if use_cd:
         assert cd_plan is not None
@@ -6976,6 +6986,8 @@ async def generate_art2d(
     if use_cd:
         art_meta.update(engine="cd-generate", iso_sectors=cd_plan["sectors"] if cd_plan else None, cd_tone_levels=4 if shades else 2)
         _save_cd_source(out_dir, disc_img)  # a Mixtape added later rebuilds the disc from this picture
+    if picture_fit:
+        art_meta["picture_fit"] = picture_fit
     if library_item_id:
         art_meta["library_item_id"] = library_item_id
         try:
@@ -7000,9 +7012,7 @@ async def generate_art2d(
             "bdr_carrier": bdr_carrier,
             "bdr_dark_carrier": bdr_dark_carrier,
             "bdr_band_mode": bdr_band_mode,
-            "width": width,
-            "move_x": move_x,
-            "move_y": move_y,
+            **asked,
             "rotate": rotate,
             "repeat": repeat,
             "repeat_count": repeat_count,
@@ -7023,6 +7033,8 @@ async def generate_art2d(
         art_job_meta["project_id"] = project_id.strip()
     if use_cd:
         art_job_meta.update(cd_job)
+    if picture_fit:
+        art_job_meta["picture_fit"] = picture_fit
     if mix_spec and not use_cd:  # a CD takes its Mixtape as the data folder of the build
         art_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -7508,19 +7520,9 @@ def _extract_zoetrope_frames(
     return pil_frames
 
 
-def _zoetrope_band(n: int, aspect: float) -> tuple[float, float]:
-    """(inner, outer) radius in mm of the ring `n` frames of this width / height fill: the biggest frame that
-    fits its wedge. The frame is pushed outward so its inner edge (the narrowest part of the wedge) sets the
-    width, keeping it inside the 120 mm data band (24-58 mm) with a small margin and gap."""
-    r_out_mm, r_in_mm, gap = 56.5, 25.0, 0.88
-    aspect = max(0.2, min(5.0, aspect))
-    c = 2.0 * math.tan(math.pi / n) * gap
-    return r_out_mm - min(r_out_mm - r_in_mm, c * r_out_mm / (aspect + c)), r_out_mm
-
-
-def _zoetrope_reach(n: int, aspect: float) -> tuple[float, float]:
+def _zoetrope_reach(n: int, aspect: float, band: Optional[tuple[float, float]] = None) -> tuple[float, float]:
     """(nearest, farthest) mm the frames cover: the band, plus how far their outer corners stick out past it."""
-    r_in, r_out = _zoetrope_band(n, aspect)
+    r_in, r_out = band or parallax.zoetrope_band(n, aspect) or (0.0, 0.0)  # never None without data rings
     return r_in, math.hypot(r_out, (r_out - r_in) * max(0.2, min(5.0, aspect)) / 2)
 
 
@@ -7530,6 +7532,7 @@ def _compose_zoetrope_disc(
     threshold: Optional[float] = 0.5,
     size: int = 1200,
     canvas_mm: float = 120.0,  # what the square spans: 120 mm for DVD/BD, 115 mm for the CD engine
+    band: Optional[tuple[float, float]] = None,  # the frames' ring in mm; None: the biggest
 ) -> Any:
     from PIL import Image, ImageOps
 
@@ -7541,7 +7544,7 @@ def _compose_zoetrope_disc(
     canvas = Image.new("L", (size, size), 0)
     first = frames[0]
     aspect = max(0.2, min(5.0, first.width / float(first.height or 1)))
-    r_in_mm, r_out_mm = _zoetrope_band(n, aspect)
+    r_in_mm, r_out_mm = band or parallax.zoetrope_band(n, aspect) or (0.0, 0.0)
     fh_mm = r_out_mm - r_in_mm
     r_mid_px = (r_out_mm - fh_mm / 2.0) * px_per_mm
     # No bigger floor: many or wide frames are only a few pixels tall and must not spill into their neighbours.
@@ -7572,6 +7575,10 @@ def _compose_zoetrope_disc(
     return canvas
 
 
+def _frame_aspect(frames: list[Any]) -> float:
+    return frames[0].width / float(frames[0].height or 1)
+
+
 async def _blank_threshold(request: Optional[Request]) -> bool:
     """True when the form sent an empty `threshold` (Dithered). FastAPI reads that as "not sent" (the default)."""
     return request is not None and (await request.form()).get("threshold") == ""
@@ -7586,6 +7593,8 @@ async def preview_zoetrope(
     library_item_id: Optional[str] = Form(default=None),
     mixtape_enabled: bool = Form(False),
     media: str = Form(""),  # "cd": draw it on the CD engine's 115 mm square instead of 120 mm
+    free_inner: float = Form(0.0),  # the ring in mm the Mixtape's files leave free (free_outer 0: up to the rim)
+    free_outer: float = Form(0.0),
     media_file: Optional[UploadFile] = File(default=None),
     frame_files: Optional[list[UploadFile]] = File(default=None),
     request: Request = None,  # type: ignore[assignment]
@@ -7617,11 +7626,18 @@ async def preview_zoetrope(
             m_path = asset_p
 
         extracted = await asyncio.to_thread(_extract_zoetrope_frames, m_path, f_paths, frames)
-        disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=600, canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0)
+        band = None
+        if free_inner > 0 or free_outer > 0:  # too little room: the frames at their full size, and the page says why
+            space = parallax.Space(free_inner, free_outer if free_outer > 0 else 58.0, 58.0)
+            band = parallax.zoetrope_band(len(extracted), _frame_aspect(extracted), space)
+        disc_img = await asyncio.to_thread(
+            _compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=600,
+            canvas_mm=cd_build.CD_CANVAS_MM if media.strip().lower() == "cd" else 120.0, band=band,
+        )
         buf = io.BytesIO()
         disc_img.save(buf, format="PNG")
         headers = {  # the Mixtape strip needs the frames' shape and number
-            "X-Frame-Aspect": f"{extracted[0].width / float(extracted[0].height or 1):.6f}",
+            "X-Frame-Aspect": f"{_frame_aspect(extracted):.6f}",
             "X-Frame-Count": str(len(extracted)),
         }
         return Response(content=buf.getvalue(), media_type="image/png", headers=headers)
@@ -7701,27 +7717,21 @@ async def generate_zoetrope(
             canvas_mm = 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
         except ValueError:
             pass  # an unknown preset: _art2d_solve_cmd refuses it below
-    disc_img = await asyncio.to_thread(_compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=canvas_mm)
+    mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
+    space, picture_fit, frame_aspect = _mixtape_space(mix_spec), None, _frame_aspect(extracted)
+    band = whole = parallax.zoetrope_band(len(extracted), frame_aspect)
+    if space:
+        band = _fitted_or_400(parallax.zoetrope_band(len(extracted), frame_aspect, space), space)
+        if whole and band != whole:
+            picture_fit = _picture_fit({"ring_mm": _mm(whole)}, {"ring_mm": _mm(band)}, space)
+    disc_img = await asyncio.to_thread(
+        _compose_zoetrope_disc, extracted, invert=invert, threshold=thresh_val, size=1200, canvas_mm=canvas_mm, band=band,
+    )
     disc_png = out_dir / f"{slug}-zoetrope.png"
     disc_img.save(disc_png, "PNG")
 
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
     iso_sectors: Optional[int] = None
-    r_in, r_out = _zoetrope_reach(len(extracted), extracted[0].width / float(extracted[0].height or 1))
-    mix_spec = None
-    if mixtape_enabled:
-        ring_zone = _load_mixtape_staging()["zone"]
-        fix = (
-            "Use more ring frames, remove Mixtape files, or switch the data ring zone."
-            if ring_zone == "inner"
-            else "Use one ring, use more ring frames, or turn Mixtape off."
-            if ring_zone == "both"
-            else "Switch the data ring to the inner zone, or turn Mixtape off."
-        )
-        mix_spec = _prepare_mixtape_splice_spec(
-            out_dir, out_iso, preset, slug, form_enabled=True,
-            covered=(r_in, r_out, f"The zoetrope frames ({r_in:.1f}-{r_out:.1f} mm) overlap", fix),
-        )
     cd_extra: dict[str, Any] = {}
     if use_cd:
         assert cd_plan is not None
@@ -7755,7 +7765,10 @@ async def generate_zoetrope(
     }
     if use_cd:
         zoe_meta["cd_tone_levels"] = 2  # the disc picture is `<slug>-zoetrope.png`, which a later Mixtape rebuild reuses
-    zoe_meta["picture"] = _picture_record((r_in, r_out))
+    reach = _zoetrope_reach(len(extracted), frame_aspect, band)
+    zoe_meta["picture"] = _picture_record(_picture_beside_data(reach, space, mix_spec))
+    if picture_fit:
+        zoe_meta["picture_fit"] = picture_fit
     if library_item_id:
         zoe_meta["library_item_id"] = library_item_id
         try:
@@ -7796,6 +7809,8 @@ async def generate_zoetrope(
         zoe_job_meta["project_id"] = project_id.strip()
     if use_cd:
         zoe_job_meta.update(cd_job)
+    if picture_fit:
+        zoe_job_meta["picture_fit"] = picture_fit
     if mix_spec and not use_cd:  # a CD takes its Mixtape as the data folder of the build
         zoe_job_meta["mixtape_splice"] = mix_spec
     py_task = None
@@ -12111,62 +12126,46 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     }
 
 
-def _mixtape_footprint_conflict(
-    *,
-    width: float,
-    large: bool,
-    move_x: float,
-    move_y: float,
-    vertical: bool = False,
-    bdr: bool = False,
-    aspect: Optional[float] = None,
-    full: bool = False,
-    zone: Optional[str] = None,
-    band: Optional[list[float]] = None,
-    bands: Optional[list[dict[str, Any]]] = None,
-) -> Optional[str]:
-    """Why a hologram footprint can't share the disc with the Mixtape data ring (None when clear).
-
-    The picture's box is the one the engine really makes (parallax.hologram_reach); `aspect` is its width / height as
-    viewed, None when not known (then the worst case counts). Mirrors the client's holoReach. The data ring's
-    sectors overwrite hologram grating sectors, so any overlap corrupts the hologram. More copies change nothing: they
-    are turned around the hub, so each one reaches as near and as far as the first.
-    """
-    min_r, max_r = parallax.hologram_reach(width, bool(large), move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, full=full)
-    fix = "Shrink or move the hologram clear of the ring, or switch the data ring zone."
-    if full:
-        fix = _full_disc_mixtape_fix(zone, band, move_x, move_y, vertical=vertical, bdr=bdr, aspect=aspect, bands=bands)
-    return _mixtape_ring_conflict(min_r, max_r, zone, band, "The hologram overlaps", fix, bands=bands)
+def _mixtape_space(mix_spec: Optional[dict[str, Any]]) -> Optional[parallax.Space]:
+    """The ring a build's Mixtape leaves for the picture (None without a Mixtape)."""
+    if not mix_spec:
+        return None
+    return parallax.free_space(mix_spec["bands"], mix_spec["rim_mm"], estimated=bool(mix_spec.get("dvd_player")))
 
 
-def _full_disc_mixtape_fix(
-    zone: Optional[str], band: Optional[list[float]], move_x: float, move_y: float,
-    *, vertical: bool, bdr: bool, aspect: Optional[float], bands: Optional[list[dict[str, Any]]] = None,
-) -> str:
-    """How a full-disc hologram can make room for the Mixtape data ring: the widest full-disc picture that clears it
-    (mirrors holoFullDiscFit in parallax.js)."""
-    if str(zone or "").lower() == "both" and bands:
-        w = parallax.widest_clear(
-            True, move_x, move_y,
-            lambda near, far: _mixtape_ring_conflict(near, far, zone, None, "", "", bands=bands) is None,
-            vertical=vertical, bdr=bdr, aspect=aspect, full=True,
+def _fitted_or_400(fitted: Any, space: parallax.Space) -> Any:
+    if fitted is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The Mixtape files leave too little room for this picture: only {max(space.lo, parallax.RING_INNER_MM):.1f}-{space.hi:.1f} mm "
+            "from the disc centre is free. Remove Mixtape files, or put them in another data ring.",
         )
-        if w is None:
-            return "A full-disc picture covers the middle of the disc, so no size of it fits beside both rings: pick one ring, or a 12 o'clock size."
-        return f"A full-disc picture fits up to {w:.0f} mm wide, or pick one ring."
-    if band is None or len(band) < 2:
-        return "Shrink the hologram, or switch the data ring zone."
-    r0, r1 = float(band[0]), float(band[1])
-    inner = str(zone or "").lower() == "inner"
+    return fitted
 
-    def clear(near: float, far: float) -> bool:
-        return near >= r1 - MIXTAPE_OVERLAP_TOLERANCE_MM if inner else far <= r0 + MIXTAPE_OVERLAP_TOLERANCE_MM
 
-    w = parallax.widest_clear(True, move_x, move_y, clear, vertical=vertical, bdr=bdr, aspect=aspect, full=True)
-    other = "outer" if inner else "inner"
-    if w is None:
-        return f"A full-disc picture covers the middle of the disc, so no size of it fits: switch the data ring to the {other} zone, or pick a 12 o'clock size."
-    return f"A full-disc picture fits up to {w:.0f} mm wide, or switch the data ring to the {other} zone."
+def _mm(numbers: Sequence[float]) -> list[float]:
+    return [round(n, 2) for n in numbers]
+
+
+def _picture_fit(asked: dict[str, Any], used: dict[str, Any], space: parallax.Space) -> Optional[dict[str, Any]]:
+    """The "picture_fit" note of a job and its output: how a picture was changed to fit beside the Mixtape's files.
+    None when it was not."""
+    if asked == used:
+        return None
+    return {"asked": asked, "used": used, "free_mm": _mm((max(space.lo, parallax.RING_INNER_MM), space.hi))}
+
+
+def _picture_beside_data(
+    reach: tuple[float, float], space: Optional[parallax.Space], mix_spec: Optional[dict[str, Any]],
+) -> tuple[float, float]:
+    """How near and far the picture is seen beside the data. Tells a DVD-player Mixtape where a picture lies that its
+    exact size must not reach; one over the disc centre may lie under the data."""
+    if not space or not mix_spec:
+        return reach
+    near, far = reach
+    if near > 0 and mix_spec.get("dvd_player"):
+        mix_spec["reach_mm"] = [near, far]
+    return max(near, space.lo), min(far, space.hi) if space.outer else far
 
 
 def _mixtape_ring_conflict(
@@ -12369,7 +12368,6 @@ def _prepare_mixtape_splice_spec(
     outer_max_mb_override: Optional[float] = None,
     inner_max_mb_override: Optional[float] = None,
     copy_from_iso: Optional[Path] = None,
-    footprint: Optional[dict[str, Any]] = None,
     covered: Optional[tuple[float, float, str, str]] = None,
     iso_sectors: Optional[int] = None,
     dvd_options: Optional[dict[str, Any]] = None,
@@ -12446,22 +12444,12 @@ def _prepare_mixtape_splice_spec(
             detail=f"Mixtape files exceed disc capacity by {ov_mb:.1f} MiB. Remove files or choose a larger disc preset.",
         )
 
-    if footprint is not None:
-        conflict = _mixtape_footprint_conflict(zone=zone, band=layout.get("data_band_mm"), bands=layout.get("bands"), **footprint)
-        if conflict:
-            raise HTTPException(status_code=400, detail=conflict)
-    if covered is not None:  # tilt and zoetrope: (nearest mm, farthest mm, what overlaps, how to fix it)
+    if covered is not None:  # a picture that can't be fitted any more: (nearest mm, farthest mm, what overlaps, how to fix it)
         near, far, what, fix = covered
         conflict = _mixtape_ring_conflict(near, far, zone, layout.get("data_band_mm"), what, fix, bands=layout.get("bands"))
         if conflict:
             raise HTTPException(status_code=400, detail=conflict)
 
-    reach: Optional[list[float]] = None  # the picture, for the check against the DVD video's exact size
-    if dvd["dvd_player"] and footprint is not None:
-        box = dict(footprint)
-        reach = list(parallax.hologram_reach(box.pop("width"), bool(box.pop("large")), box.pop("move_x"), box.pop("move_y"), **box))
-    elif dvd["dvd_player"] and covered is not None:
-        reach = [covered[0], covered[1]]
     spec = {
         "out_dir": str(out_dir),
         "out_iso": str(out_iso),
@@ -12476,9 +12464,11 @@ def _prepare_mixtape_splice_spec(
         "include_playlist": include_playlist,
         "files": snapshot_files,
         "bands": layout.get("bands") or [],
+        "rim_mm": layout["r_outer_mm"],
     }
     if dvd["dvd_player"]:
-        spec.update(dvd, reach_mm=reach, estimated_dvd_bytes=layout["dvd_video"]["estimated_bytes"])
+        # reach_mm: the picture, for the check against the DVD video's exact size (a generate job sets it once fitted)
+        spec.update(dvd, reach_mm=[covered[0], covered[1]] if covered else None, estimated_dvd_bytes=layout["dvd_video"]["estimated_bytes"])
     return spec
 
 
