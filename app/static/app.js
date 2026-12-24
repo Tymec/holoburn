@@ -18459,10 +18459,9 @@ function toggleOpticalTurntable() {
     if (btn) btn.disabled = !itemId || !!res?.reason;
     if (out) {
       const room = res?.room ? `Beside this disc's picture, the outer ring holds up to ${res.room.outer_mb} MB and the inner ring up to ${res.room.inner_mb} MB.` : "";
-      const picked = itemId || mixtapeState.cd_player;
-      const text = picked ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
+      const text = itemId || res ? [res?.reason || res?.note, room].filter(Boolean).join(" ") : "Pick an ISO first.";
       out.textContent = text;
-      out.className = picked ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
+      out.className = itemId ? `mixtape-warn-banner${res?.reason ? " is-error" : ""}` : "muted small";
       out.classList.toggle("hidden", !text);
     }
   }

@@ -153,6 +153,9 @@ const syncMixtapeApplyLabels = () => {};
 """ + func("syncMixtapeApply") + """
 await syncMixtapeApply();
 check(btn.disabled && out.textContent === "Pick an ISO first.", btn.disabled + " " + out.textContent);
+mixtapeState.cd_player = true;
+await syncMixtapeApply();
+check(btn.disabled && out.textContent.startsWith("Music for CD players") && out.className === "muted small", out.className + " " + out.textContent);
 """)
 
 
