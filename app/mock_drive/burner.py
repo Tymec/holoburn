@@ -1,4 +1,5 @@
-"""The fake burner (docs/specs/mock-drive.md, section 3.4): stands in for growisofs and `xorriso -as cdrecord`.
+"""The fake burner (docs/specs/mock-drive.md, section 3.4): stands in for growisofs, `xorriso -as cdrecord` and cdrdao
+(mock_drive/cdrdao.py).
 
 MockBackend.job_command() runs it as `python -m mock_drive.burner -- <the real command line>`. It parses that command
 line, checks the disc in the mock drive (there, blank or rewritable, the right kind, room for the ISO), prints the
@@ -320,7 +321,7 @@ class Run:
             with self.child.state.edit() as d:
                 disc = d["discs"].get(self.disc_key)
                 if disc is not None:
-                    disc.update(state="finalized", written_sectors=self.sectors,
+                    disc.update(state="finalized", written_sectors=self.sectors, post_gap=0,
                                 tail=base64.b64encode(tail).decode("ascii"),
                                 burned_iso=os.path.basename(self.b.iso), burned_at=round(time.time(), 3))
                 log_event(d, "burner", f"burn done: {self.disc_key} finalized, {self.sectors} sectors")
@@ -342,7 +343,7 @@ class Run:
         with self.child.state.edit() as d:
             disc = d["discs"].get(self.disc_key) if self.disc_key else None
             if disc is not None and self.started and not self.b.dummy:
-                disc.update(state="partial", written_sectors=int(self.sectors * self.pct / 100), tail=None,
+                disc.update(state="partial", written_sectors=int(self.sectors * self.pct / 100), tail=None, post_gap=0,
                             burned_iso=os.path.basename(self.b.iso), burned_at=round(time.time(), 3))
                 for k in ("iso_id", "disc_serial"):
                     disc.pop(k, None)
@@ -369,8 +370,15 @@ class Run:
 
 def main(argv: Optional[list[str]] = None) -> int:
     child = Child("burner")
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ["--"]:
+        args = args[1:]
+    if args and os.path.basename(args[0]) == "cdrdao":
+        from .cdrdao import run  # (it builds on this module)
+
+        return run(child, args[1:])
     try:
-        burn = parse(list(sys.argv[1:] if argv is None else argv))
+        burn = parse(args)
     except ValueError as exc:
         out(f"[mock] burner: {exc}")
         return 2

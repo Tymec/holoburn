@@ -1,6 +1,7 @@
 # Discs that play natively: Blu-ray movie and audio CD
 
-Status: research only, December 2026. No app code is written, no disc has been burned or tried in a player.
+Status: December 2026. The code for audio CDs is written up to CD-3 (see "Build order"), without a UI. No disc has been burned or
+tried in a player, and nothing here has run on a real drive.
 
 The wish: a disc with a picture on it that a normal player also plays, with no computer. Two cases: **A**, a movie on a
 BD-R for a PS3 and stand-alone Blu-ray players; **B**, music on a CD for a CD player or car stereo. The same idea for
@@ -291,13 +292,27 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
 |---|---|---|
 | **CD-1** | Turn songs into CD audio, track list, minutes and radius maths | Unit tests: lengths are whole sectors (2352 bytes), radii match the table above |
 | **CD-2** | Cut the picture track out of the full CD image, write the gaps and the cdrdao TOC file | Bytes equal the same sectors of the full image; `cdrdao show-toc`; `cd-info` on a BIN/CUE of the same layout |
-| **CD-3** | cdrdao as a burn engine, laser-off run, Docker image, `THIRD-PARTY-NOTICES.md` | Command-line tests and the mock drive |
+| **CD-3** | cdrdao as a burn engine, laser-off run, Docker image, `THIRD-PARTY-NOTICES.md` | Command-line tests and the mock drive. **Built**, see below |
 | **CD-4** | "Plays in a CD player" in the Mixtape tab, REST API and MCP, with the noise warning | UI and server tests on the mock drive |
 | **BD-1** | UDF 2.50 writer with nested folders, no UI | Tiny images: own reader, `udfinfo`, `bd_info`; compare with a tsMuxeR ISO |
 | **BD-2** | tsMuxeR in Docker (amd64 and arm64), rules for copy or re-encode | A 6-second clip: `ffprobe`, `bd_list_titles` |
 | **BD-3** | AVCHD on DVD, on top of the DVD Mixtape | Small image, `bd_info`; the picture's bytes outside the ring and file system are unchanged |
 | **BD-4** | BDMV on BD-R, full band, cluster steps | A cut-down disc size in the tests; file and picture never share a cluster |
 | **BD-5** | UI, API and MCP for both, with "may not play in every player" | UI and server tests on the mock drive |
+
+**CD-3 as built** (`app/audio_cd.py`, `burn_iso` in `app/server.py`, `app/mock_drive/cdrdao.py`):
+
+- `make_audio_cd()` turns a finished CD output and its songs into this kind of disc. The output keeps its full-disc image and
+  gets `audio-cd/` (`trackNN.raw`, `picture.bin`, `disc.toc`) and an `audio_cd` part in `meta.json`. No route calls it yet: CD-4.
+- The burn always uses cdrdao, whatever engine is asked for. HoloBurn never passes `--eject`, `--reload`, `--overburn` or `--force`.
+- **cdrdao can move the tray by itself.** When the disc is not blank it asks for Enter, takes a closed input for a yes, then opens
+  and closes the tray. So only a blank CD is accepted (a used CD-RW is refused too), the input stays open with nothing written to
+  it, and HoloBurn stops cdrdao when that question appears.
+- The disc ID is in the last sectors of the image, so 150 empty sectors come after it. The reader looks there on a CD whose last
+  sectors have no ID.
+- The laser-off run (`cdrdao simulate`) works on the mock drive only. The app refuses it on a real drive, because a CD-R was
+  really written by a laser-off run on 2026-12-19. The run asked for under "Drive risk" is therefore still open.
+- CD-TEXT is always asked for (`generic-mmc:0x10`). On a drive that cannot write it, cdrdao may fail at the start. **guess**
 
 If tsMuxeR does not build on arm64 in BD-2, offer the Blu-ray part only on amd64.
 libdvdnav is no help here, it only reads DVD-Video.

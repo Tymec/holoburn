@@ -21,11 +21,11 @@ from .state import MockState, disc_view, drive_profile, log_event, take_fault
 
 try:
     import tray_caps
-    from disc_id import READ_SECTORS, SECTOR_SIZE, StuckRead, build_tail_block
+    from disc_id import READ_SECTORS, SECTOR_SIZE, StuckRead, build_tail_block, find_tail
     from drive_backend import TRAY_CLOSE_HELP
 except ImportError:  # pragma: no cover - imported as a package
     from app import tray_caps
-    from app.disc_id import READ_SECTORS, SECTOR_SIZE, StuckRead, build_tail_block
+    from app.disc_id import READ_SECTORS, SECTOR_SIZE, StuckRead, build_tail_block, find_tail
     from app.drive_backend import TRAY_CLOSE_HELP
 
 EJECT_S = 1.5
@@ -35,7 +35,8 @@ APP_DIR = Path(__file__).resolve().parents[1]  # app/: holds mock_drive and the 
 
 
 def tail_bytes(disc: dict[str, Any]) -> bytes:
-    """The last READ_SECTORS sectors of a written disc: what a burn wrote (disc.tail), or what its type carries."""
+    """The last READ_SECTORS sectors of a written disc, as disc_id finds them: what a burn wrote (disc.tail, followed by
+    disc.post_gap empty sectors on an audio CD), or what its type carries."""
     size = READ_SECTORS * SECTOR_SIZE
     if disc.get("tail"):
         data = base64.b64decode(disc["tail"])
@@ -44,7 +45,11 @@ def tail_bytes(disc: dict[str, Any]) -> bytes:
     else:
         data = b""  # a foreign disc: data, but no HoloBurn record
     data = data[-size:]
-    return b"\0" * (size - len(data)) + data
+    data = b"\0" * (size - len(data)) + data
+    total, gap = int(disc.get("written_sectors") or 0), int(disc.get("post_gap") or 0)
+    if not gap:
+        return data
+    return find_tail(total, READ_SECTORS, lambda end: (data if end == total - gap else b"\0" * size, None))
 
 
 class MockBackend:
@@ -247,7 +252,7 @@ class MockBackend:
 
 
 EXPORT_HELPERS = {"calibrate-resolve": "resolve", "calibrate-polyfit": "polyfit"}  # job kind -> fake disc-probe command
-BURN_TOOLS = frozenset("growisofs xorriso cdrecord wodim cdrskin".split())
+BURN_TOOLS = frozenset("growisofs xorriso cdrecord wodim cdrskin cdrdao".split())
 
 
 def job_tool(cmd: list[str]) -> Optional[str]:

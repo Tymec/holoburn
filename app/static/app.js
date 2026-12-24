@@ -894,6 +894,9 @@ function setConsoleProgress(pct, state = "running") {
 
 function parseProgressFromLine(line) {
   if (!line) return null;
+  const mCdrdao = line.match(/^\s*Wrote (\d+) of (\d+) MB/); // cdrdao: the percents in its line are the buffers
+  if (mCdrdao) return Number(mCdrdao[2]) > 0 ? Math.min(100, (Number(mCdrdao[1]) / Number(mCdrdao[2])) * 100) : null;
+  if (/^\s*Wrote \d+ blocks\. Buffer fill/.test(line)) return 100;
   const mPct = line.match(/(\d+(?:\.\d+)?)\s*%/);
   if (mPct) {
     const v = parseFloat(mPct[1]);

@@ -131,6 +131,7 @@ Package `app/mock_drive/` (only imported when `HOLOBURN_MOCK=1`, except by tests
 | `render.py` | turns state into `discprobe info` text, `dvd+rw-mediainfo` text and `/proc/sys/dev/cdrom/info` text |
 | `backend.py` | `MockBackend` |
 | `burner.py` | fake `growisofs` / `xorriso -as cdrecord` (child process) |
+| `cdrdao.py` | fake `cdrdao write` / `simulate`, started by `burner.py` (audio CD with a picture, `native-playback.md`) |
 | `discprobe/__main__.py` | fake `discprobe random|timing|geo|disexport|info` (child process) |
 | `api.py` | `APIRouter` for `/api/mock/*` and the `/mock` page |
 | `scenarios/*.json` | scenario files (§3.6) |

@@ -223,6 +223,28 @@ def _sg_cmd(fd: int, cdb: bytes, length: int) -> bytes:
     return buf.raw[: length - max(0, hdr.resid)]
 
 
+CD_MAX_SECTORS = 99 * 60 * 75  # no CD is longer
+POST_GAP_SECTORS = 150  # empty sectors after the picture track of an audio CD (audio_cd.py)
+
+
+def find_tail(total: int, n: int, read_window: Callable[[int], tuple[bytes, Optional[OSError]]]) -> bytes:
+    """The last n sectors of a disc of `total` sectors. On an audio CD with a picture the image ends 150 sectors before the
+    disc does, so on a CD whose last sectors hold no ID the ones before that gap are read too, and returned if they hold one.
+    `read_window(end)` reads the n sectors before `end`: the bytes (zeros where the disc is damaged) and the read error."""
+    out, damage = read_window(total)
+    if parse_tail(out) is not None:
+        return out
+    if POST_GAP_SECTORS + n < total <= CD_MAX_SECTORS:
+        before, gap_damage = read_window(total - POST_GAP_SECTORS)
+        if parse_tail(before) is not None:
+            return before
+        if not any(out):  # this may well be the gap, so the damage is where the ID belongs
+            damage = damage or gap_damage
+    if damage is not None:
+        raise damage  # "no ID" would be a guess: the disc could not be read
+    return out
+
+
 def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
     """The last `sectors` sectors of the disc in a drive, read with SCSI commands instead of through the kernel's
     block device. After a burn that did not move the tray the kernel still knows the blank disc (a size of a few
@@ -242,27 +264,28 @@ def read_tail_sg(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
             cdb = bytes([0x28, 0]) + lba.to_bytes(4, "big") + bytes([0]) + count.to_bytes(2, "big") + bytes([0])
             return _sg_cmd(fd, cdb, count * SECTOR_SIZE)
 
-        out = b""
-        lba = last + 1 - n
-        damage: Optional[OSError] = None
-        while len(out) < n * SECTOR_SIZE:
-            count = min(16, last + 1 - lba)
-            try:
-                out += read(lba, count)
-            except OSError as exc:  # a scratch: the ID has copies in every one of the last sectors, so any good one is enough
-                damage = exc
-                if lba + count <= last:  # picture data before the ID
-                    out += bytes(count * SECTOR_SIZE)
-                else:
-                    for one in range(lba, lba + count):
-                        try:
-                            out += read(one, 1)
-                        except OSError:
-                            out += bytes(SECTOR_SIZE)
-            lba += count
-        if damage is not None and parse_tail(out) is None:
-            raise damage  # "no ID" would be a guess: the disc could not be read
-        return out
+        def window(end: int) -> tuple[bytes, Optional[OSError]]:
+            out = b""
+            lba = end - n
+            damage: Optional[OSError] = None
+            while len(out) < n * SECTOR_SIZE:
+                count = min(16, end - lba)
+                try:
+                    out += read(lba, count)
+                except OSError as exc:  # a scratch: the ID has copies in every one of the last sectors, so any good one is enough
+                    damage = exc
+                    if lba + count < end:  # picture data before the ID
+                        out += bytes(count * SECTOR_SIZE)
+                    else:
+                        for one in range(lba, lba + count):
+                            try:
+                                out += read(one, 1)
+                            except OSError:
+                                out += bytes(SECTOR_SIZE)
+                lba += count
+            return out, damage
+
+        return find_tail(last + 1, n, window)
     finally:
         os.close(fd)
 
@@ -288,8 +311,12 @@ def read_tail(path: Union[str, Path], sectors: int = READ_SECTORS) -> bytes:
     if n <= 0:
         return b""
     with open(p, "rb") as f:
-        f.seek(size - n * SECTOR_SIZE)
-        return f.read(n * SECTOR_SIZE)
+
+        def window(end: int) -> tuple[bytes, Optional[OSError]]:
+            f.seek((end - n) * SECTOR_SIZE)
+            return f.read(n * SECTOR_SIZE), None
+
+        return find_tail(size // SECTOR_SIZE, n, window) if p.is_block_device() else window(size // SECTOR_SIZE)[0]
 
 
 class StuckRead(subprocess.TimeoutExpired):

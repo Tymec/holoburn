@@ -9,12 +9,17 @@ outer part of a full-disc CD image, and `write_toc` writes the track list that c
 
 Image sector i is at disc address i, as on a plain data CD, so the picture stays where the engine drew it. The post-gap
 comes after the image: the blank must hold the image plus 150 sectors (`cd_build.cd_usable_sectors` leaves that room).
+
+`make_audio_cd` turns a finished CD output and its songs into such a disc: the output keeps its full-disc image, gets the
+files above in `audio-cd/`, and `audio_cd` in its meta.json says so. `burn_files` checks them again right before a burn.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import os
+import shutil
 import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,9 +28,11 @@ from typing import Any, Optional, Sequence
 try:
     from mixtape_media import AUDIO_TIMEOUT_S, Cancel, MediaCancelled, MediaError, _run_ffmpeg, probe
     from cd_build import ring_radius_mm
+    from disc_id import new_id, read_id_from, stamp_iso, tail_state
 except ImportError:
     from app.mixtape_media import AUDIO_TIMEOUT_S, Cancel, MediaCancelled, MediaError, _run_ffmpeg, probe
     from app.cd_build import ring_radius_mm
+    from app.disc_id import new_id, read_id_from, stamp_iso, tail_state
 
 AUDIO_SECTOR = 2352
 DATA_SECTOR = 2048
@@ -39,6 +46,10 @@ GAP_SECTORS = SILENCE_SECTORS + DATA_GAP_SECTORS
 WARN_ABOVE_SECTORS = 60 * 60 * SECTORS_PER_SECOND  # little picture is left above 60 minutes
 CD_TEXT_BYTES = 3000  # one CD-TEXT language block holds about 3 kB of titles and names
 PICTURE_TITLE = "Picture"
+MARKER = "audio_cd"  # the key in an output's meta.json
+FOLDER = "audio-cd"  # inside the output: trackNN.raw, picture.bin, disc.toc
+PICTURE_FILE = "picture.bin"
+TOC_FILE = "disc.toc"
 
 
 class AlbumError(MediaError):
@@ -266,3 +277,113 @@ def write_toc(toc: Path, tracks: Sequence[Track], picture: Path, *, album: str =
     text = "\n".join(lines) + "\n"
     toc.write_text(text, encoding="ascii")
     return text
+
+
+# ───────────────────────── CD-3: a finished output, and its burn ─────────────────────────
+
+
+def marker_of(meta: Any) -> Optional[dict[str, Any]]:
+    """The `audio_cd` part of an output's meta.json, or None for any other output."""
+    found = meta.get(MARKER) if isinstance(meta, dict) else None
+    return found if isinstance(found, dict) else None
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_text(text, encoding="utf-8")
+        os.replace(part, path)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+
+
+def make_audio_cd(
+    out_dir: Path, iso: Path, songs: Sequence[Path], geo: dict[str, float], *, names: Optional[Sequence[str]] = None,
+    album: str = "", artist: str = "", capacity_sectors: Optional[int] = None, cancel: Cancel = None,
+) -> dict[str, Any]:
+    """Turn a finished CD output into an audio CD with a picture, and return the marker written to its meta.json (what
+    plan_album says, plus album and artist). The image must be complete (its strip for the disc ID added back) and hold no
+    Mixtape. It only changes in its disc ID, which is added if it has none, so that the cut picture has it too. `geo`,
+    `names` and `capacity_sectors` are as in plan_album and convert_songs. A failure or a cancel leaves the output a plain CD."""
+    _check_count(len(songs))
+    meta_file = out_dir / "meta.json"
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = None
+    if not isinstance(meta, dict) or meta.get("media_type") != "cd":
+        raise AlbumError("Only a disc image made for a CD can get music tracks.")
+    if (out_dir / "mixtape.json").exists():
+        raise AlbumError("This disc holds a Mixtape. Its files are where the music would go, so use an image without one.")
+    size = iso.stat().st_size
+    if size % DATA_SECTOR:
+        raise MediaError("The CD image is not a whole number of 2048-byte sectors.")
+    sectors = size // DATA_SECTOR
+    # Before any song is converted: a lot more music than a disc holds would only fill the storage. (Twice, because the
+    # length in a song's header can be wrong; plan_album checks the real one.)
+    seconds = sum(probe(Path(s)).get("duration_s") or 0 for s in songs)
+    if seconds * SECTORS_PER_SECOND > 2 * sectors:
+        raise AlbumError(f"This album is too long for the disc ({seconds / 60:.0f} min). Remove songs.")
+    if shutil.disk_usage(out_dir).free < size * AUDIO_SECTOR // DATA_SECTOR:
+        raise MediaError(f"There is not enough free storage for the music tracks (about {size * 1.15 / 1e6:,.0f} MB).")
+    found = read_id_from(iso)
+    if found is None:
+        if tail_state(iso) == "occupied" or not stamp_iso(iso, new_id(), iso.stem):
+            raise AlbumError("The picture reaches the rim of the disc, so there is no room for the disc ID. Make it a little smaller.")
+        found = read_id_from(iso)
+    work, final = out_dir / (FOLDER + ".part"), out_dir / FOLDER
+    shutil.rmtree(work, ignore_errors=True)
+    try:
+        tracks = convert_songs(songs, work, names=names, cancel=cancel)
+        plan = plan_album(tracks, geo, image_sectors=sectors, capacity_sectors=capacity_sectors)
+        cut_picture_track(iso, work / PICTURE_FILE, plan["picture_start"], cancel=cancel)
+        if cancel is not None and cancel():
+            raise MediaCancelled("Cancelled.")
+        shutil.rmtree(final, ignore_errors=True)
+        os.replace(work, final)
+        marker = {**plan, "album": album, "artist": artist}
+        burn_files(out_dir, marker, iso)  # writes the TOC, and checks what was made
+        _write_atomic(meta_file, json.dumps({**meta, "disc_id": found.iso_id if found else None, MARKER: marker}, indent=2))
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        if marker_of(meta) is None:
+            shutil.rmtree(final, ignore_errors=True)
+        raise
+    return marker
+
+
+def burn_files(out_dir: Path, marker: dict[str, Any], iso: Path) -> tuple[Path, Path]:
+    """The TOC file and the picture track to burn for an output with this marker. Every file is checked against it, and
+    the TOC is written again (its paths are full ones, and the storage may have moved). Raises AlbumError."""
+    folder = out_dir / FOLDER
+    broken = "The music tracks of this disc are missing or damaged. Build the disc again."
+    try:
+        songs = [Track(folder / f"track{int(t['number']):02d}.raw", int(t["sectors"]), str(t["title"]), str(t["artist"]))
+                 for t in marker["tracks"]]
+        start, image_sectors = int(marker["picture_start"]), int(marker["image_sectors"])
+        sizes = [(t.path, t.sectors * AUDIO_SECTOR) for t in songs]
+        sizes += [(folder / PICTURE_FILE, (image_sectors - start) * DATA_SECTOR), (iso, image_sectors * DATA_SECTOR)]
+        good = start == picture_start_sector(songs) and all(path.stat().st_size == size for path, size in sizes)
+    except (OSError, KeyError, TypeError, ValueError):
+        good = False
+    if not good:
+        raise AlbumError(broken)
+    picture, image = read_id_from(folder / PICTURE_FILE), read_id_from(iso)
+    if picture is None or image is None or picture.iso_id != image.iso_id:
+        raise AlbumError("The picture track does not belong to this disc image. Build the disc again.")
+    toc = folder / TOC_FILE
+    part = toc.with_name(TOC_FILE + ".part")
+    try:
+        write_toc(part, songs, folder / PICTURE_FILE, album=str(marker.get("album") or ""), artist=str(marker.get("artist") or ""))
+        os.replace(part, toc)
+    except OSError as exc:
+        raise AlbumError(f"The track list could not be written: {exc.strerror or exc}.") from exc
+    return toc, folder / PICTURE_FILE
+
+
+def cdrdao_command(device: str, toc: Path, speed: int, *, simulate: bool = False) -> list[str]:
+    """The cdrdao call for a burn. 0x10 lets the driver write CD-TEXT, -n skips a 10 s wait. Nothing here may move the tray
+    (--eject, --reload) or write past the end of the disc (--overburn)."""
+    return ["cdrdao", "simulate" if simulate else "write", "--device", device, "--driver", "generic-mmc:0x10",
+            "--speed", str(int(speed)), "-n", str(toc)]

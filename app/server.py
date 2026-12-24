@@ -169,6 +169,7 @@ try:
     import backup_restore
     import preset_files
     import media_kinds
+    import audio_cd
     import cd_build
     import cd_stitch
     import cd_rings
@@ -315,6 +316,7 @@ except ImportError:
     from app.dvd_geometry import dvd_geometry, full_image_sectors, is_reserve_preset, reserve_preset
     from app import backup_restore, preset_files
     from app import media_kinds
+    from app import audio_cd
     from app import cd_build
     from app import cd_stitch
     from app import cd_rings
@@ -745,7 +747,7 @@ def _prepare_burn_serial(job: "Job") -> None:
     serial field is swapped in place, in the same bytes (the 4.7 GB file is not copied or rewritten), right before
     the burn program reads the file, and swapped back when the burn has ended (_release_burn_serial). Never fails the
     burn: if the block is not exactly the one this tool wrote, the disc is burned as the ISO is, without a serial."""
-    path = Path(str(job.meta.get("iso_path") or ""))
+    path = Path(str(job.meta.get("stamp_path") or job.meta.get("iso_path") or ""))
     if not job.meta.get("stamp_serial") or not path.is_file():
         return
     serial = str(job.meta.get("rw_serial") or "") or new_disc_id()  # a rewritable disc keeps the serial it already has
@@ -794,7 +796,7 @@ def _clear_leftover_serials() -> None:
     if not OUTPUTS_DIR.is_dir():
         return
     for d in OUTPUTS_DIR.iterdir():
-        for iso in d.glob("*.iso") if d.is_dir() else []:
+        for iso in [*d.glob("*.iso"), *d.glob(f"{audio_cd.FOLDER}/{audio_cd.PICTURE_FILE}")] if d.is_dir() else []:
             try:
                 found = read_id_from(iso)
                 if found is not None and found.disc_serial is not None:
@@ -819,6 +821,7 @@ def _clean_up_after_a_stop() -> None:
     for folder in folders:
         try:
             finish_interrupted_swap(folder)
+            shutil.rmtree(folder / f"{audio_cd.FOLDER}.part", ignore_errors=True)  # an audio CD build that was cut off
         except OSError as exc:
             print(f"[startup] could not clean up {folder}: {exc}", flush=True)
     _log_interrupted_burns()
@@ -1700,6 +1703,11 @@ def _build_preset(preset: str, off_calibration: bool) -> str:
     return preset
 
 
+CDRDAO_MISSING = "This disc has music tracks and needs cdrdao, which is not installed. Update the HoloBurn image (or install the cdrdao package)."
+AUDIO_CD_NEEDS_BLANK = "An audio CD with a picture needs a blank CD-R, or a CD-RW that was blanked. Insert one to burn."
+CDRDAO_RELOAD = "Disk seems to be written"  # cdrdao then waits for Enter, and opens and closes the tray
+
+
 # What the tool says when it refuses a disc before it writes anything. The blank is still good then. growisofs says
 # "media is not recognized"; xorriso (-as cdrecord, libburn) says the rest: a disc that is not blank, an image that does not
 # fit, no medium, a drive it cannot open or reserve. Every one is a refusal that comes before the first sector is written.
@@ -1732,9 +1740,26 @@ REJECTED_MEDIA_MARKERS = (
     "no media mounted",  # growisofs
     "unable to open64",  # growisofs: the drive or the ISO is not there
     "cannot determine attributes of source file",  # xorriso: the ISO is not there
+    # cdrdao (its other messages before the write)
+    "cannot setup device",
+    "unit not ready, giving up",
+    "cannot get disk information",
+    "inquiry failed",
+    CDRDAO_RELOAD.lower(),  # HoloBurn stops it there
+    "is not empty and not appendable",
+    "cannot determine status of inserted medium",
+    "inserted medium is not appendable",
+    "exceeds capacity of",
+    "not supported by device",  # "Writing speed 99 not supported by device."
+    "is inconsistent",  # the TOC file
+    "is not suitable for this drive",
+    "cannot setup write parameters",
+    "does not accept any cue sheet",
 )
 # Lines that show the drive has begun to write: after one of them the blank is spent whatever the log says.
-_BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d", re.IGNORECASE | re.MULTILINE)
+# (cdrdao: "Writing track 01 (mode AUDIO/AUDIO )..." comes after the lead-in, then "Wrote 12 of 790 MB (Buffers ...".)
+_BURN_WRITING = re.compile(r"writing:\s+[1-9]\d*s|^\s*[1-9]\d*/\d+ \(\s*\d|^\s*writing track \d+ \(mode|^\s*wrote \d+ of \d+ MB",
+                           re.IGNORECASE | re.MULTILINE)
 
 
 def _drive_rejected_media(job: "Job") -> bool:
@@ -1906,7 +1931,7 @@ def _serial_counted(serial: str) -> bool:
 
 INTERRUPTED_NOTE = "(interrupted: HoloBurn stopped during this burn)"
 # What the tools print between their checks of the disc and the first sector they write.
-_BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track', re.IGNORECASE)
+_BURN_BEGUN = re.compile(r'"current write speed" is|beginning to write data track|^\s*starting write .*at speed', re.IGNORECASE)
 
 
 _BURN_RECORD_LOCK = threading.Lock()
@@ -2662,12 +2687,16 @@ async def _run_job_steps(job: Job) -> None:
             elif rw_rc is not None:
                 rc = rw_rc
             elif job.cmd:
+                cdrdao = job.kind == "burn" and job.meta.get("engine") == "cdrdao"
                 proc = await asyncio.create_subprocess_exec(
                     *drive_backend.guarded_job_command(_drive(), job.kind, job.cmd),  # mock mode refuses real burn tools
                     cwd=job.cwd,
                     env=_drive().env(),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.STDOUT,
+                    # cdrdao asks for Enter before it reloads a disc that is not blank, and takes a closed input for a yes.
+                    # An open one that nobody writes to keeps the tray where it is.
+                    **({"stdin": asyncio.subprocess.PIPE} if cdrdao else {}),
                 )
                 job._proc = proc
                 job._spawned = True
@@ -2682,6 +2711,10 @@ async def _run_job_steps(job: Job) -> None:
                             job.emit(buf.decode("utf-8", errors="replace").rstrip("\r\n"))
                         break
                     buf += chunk
+                    if cdrdao and CDRDAO_RELOAD.encode() in buf:
+                        cdrdao = False  # once
+                        job.emit(f"[error] The disc is not blank. {AUDIO_CD_NEEDS_BLANK} Nothing was written.")
+                        _stop_process(proc)
                     while b"\n" in buf or b"\r" in buf:
                         idx_n = buf.find(b"\n")
                         idx_r = buf.find(b"\r")
@@ -2742,7 +2775,7 @@ async def _run_job_steps(job: Job) -> None:
             if job.status != "cancelled":
                 job.status = "done" if rc == 0 else "failed"
             if job.status == "done" and (job.meta or {}).get("eject_with_helper"):
-                # growisofs has no eject flag. Only after a successful burn, with the drive lock still held.
+                # growisofs has no eject flag, and cdrdao gets none. Only after a successful burn, with the drive lock still held.
                 try:
                     res = await _run_tray("eject")
                     job.emit("[eject] tray opened" if res["ok"] else f"[eject] failed: {res['output']}")
@@ -8221,6 +8254,7 @@ async def list_outputs() -> dict[str, Any]:
                 "rebuildable": rebuildable,
                 "rebuild_reason": rebuild_reason,
                 "mixtape": mixtape_info,
+                "audio_cd": audio_cd.marker_of(meta),  # music tracks before the picture: burned by cdrdao
                 "disc_id": meta.get("disc_id"),
                 "lr_test": lr_test,
                 "parallax_axis": meta.get("parallax_axis") or "horizontal",
@@ -8279,6 +8313,7 @@ async def get_output_file(item_id: str, filename: str, w: Optional[int] = None) 
         raise HTTPException(status_code=404, detail="File not found")
     if target.suffix.lower() == ".iso":
         _refuse_if_iso_burning(target)  # during a burn the file holds that disc's serial: no copy of it leaves
+        _refuse_audio_cd(target, "The disc image alone has no music, so it can't be downloaded. Burn this disc with HoloBurn.")
     if w and target.suffix.lower() == ".png":
         return FileResponse(str(await asyncio.to_thread(_output_thumb, target)), filename=target.name)
     return FileResponse(str(target), filename=target.name)
@@ -8393,13 +8428,25 @@ async def iso_cleanup_run(include_unburned: bool = Query(False), ids: str = Quer
     return await asyncio.to_thread(run)
 
 
-def _check_cd_image_fits(iso_sectors: int, atip: int, holder: str) -> None:
+def _is_audio_cd(iso_path: Path) -> bool:
+    return audio_cd.marker_of(_read_json_dict(iso_path.parent / "meta.json")) is not None
+
+
+def _refuse_audio_cd(iso_path: Path, detail: str) -> None:
+    """409 for an audio CD with a picture: its ISO is only the picture, the start of it is music on the disc."""
+    if _is_audio_cd(iso_path):
+        raise HTTPException(status_code=409, detail=detail)
+
+
+def _check_cd_image_fits(iso_sectors: int, atip: int, holder: str, post_gap: int = 0) -> None:
     """409 when a CD image will not fit the blank: more than its ATIP capacity, or more than it leaves room to close the
-    disc with (cd_build.cd_usable_sectors; 359,600 on an 80 minute blank). A burn that fails at the close wastes the blank."""
-    if iso_sectors > atip:
+    disc with (cd_build.cd_usable_sectors; 359,600 on an 80 minute blank). A burn that fails at the close wastes the blank.
+    `post_gap`: the empty sectors an audio CD with a picture has after the image (they lie in the room to close)."""
+    if iso_sectors + post_gap > atip:
+        gap = f" and {post_gap} empty ones after it" if post_gap else ""
         raise HTTPException(
             status_code=409,
-            detail=f"This image has {iso_sectors:,} sectors; {holder} holds {atip:,}. Rebuild it for this batch.",
+            detail=f"This image has {iso_sectors:,} sectors{gap}; {holder} holds {atip:,}. Rebuild it for this batch.",
         )
     usable = cd_build.cd_usable_sectors(atip)
     if iso_sectors > usable:
@@ -8464,6 +8511,11 @@ async def burn_iso(
     is_cd_iso = iso_format == "cd"
     is_calibration = item_id in CALIBRATION_RANDOM_ISOS
     iso_sectors = -(-iso_path.stat().st_size // 2048)
+    # An audio CD with a picture is written by cdrdao from its own files (audio_cd.py), whatever engine was asked for.
+    audio = None if is_calibration or is_test_image else audio_cd.marker_of(out_meta)
+    post_gap = audio_cd.POST_GAP_SECTORS if audio else 0
+    if audio and not drive_backend.mock_mode() and shutil.which("cdrdao") is None:
+        raise HTTPException(status_code=409, detail=CDRDAO_MISSING)
     capacity_checked = False
     cd_speeds: list[int] = []
     # Test burn (laser off, `dummy`): for the mock drive only; the app offers it in Drive Setup there. It never counts against a batch, never
@@ -8525,7 +8577,7 @@ async def burn_iso(
                 # The guardrail's own verdict: a write-once disc that holds data (any image kind). Not only a disc with a disc ID:
                 # a burned calibration disc (random.iso, random-cd.iso) has none, and a second burn would ruin it.
                 raise HTTPException(status_code=409, detail=f"The disc in the drive is not blank ({gr.get('title') or 'already written'}). Insert a blank disc to burn.")
-            if not force_override and gr.get("format") and gr["format"] != iso_format:
+            if (audio or not force_override) and gr.get("format") and gr["format"] != iso_format:
                 target = {"bdr": "25 GB BD-R HTL", "cd": "CD-R"}.get(iso_format, "4.7 GB DVD-R")
                 raise HTTPException(
                     status_code=409,
@@ -8533,7 +8585,7 @@ async def burn_iso(
                         f"Disc format mismatch: ISO targets {target}, "
                         f"but drive holds {gr.get('media_type') or gr['format'].upper()}."
                     ),
-                    headers={"X-HoloBurn-Burn": "override"},  # the one refusal the page may offer to override
+                    headers=None if audio else {"X-HoloBurn-Burn": "override"},  # the one refusal the page may offer to override
                 )
             probed_cd = bool(gr.get("is_cd"))
             cap = snap.get("capacity_sectors") if probed_cd else None
@@ -8541,7 +8593,7 @@ async def burn_iso(
                 # A size check, not a disc-type block: a disc-at-once burn of a larger image fails at the close and
                 # wastes the blank. The ATIP capacity is the whole room (the drive's packet count is smaller), less the
                 # room the disc needs to close.
-                _check_cd_image_fits(iso_sectors, cap, "the CD-R in the drive")
+                _check_cd_image_fits(iso_sectors, cap, "the CD-R in the drive", post_gap)
                 capacity_checked = True
             if probed_cd:
                 cd_speeds = [int(s) for s in (snap.get("write_speeds") or []) if isinstance(s, int) and s > 0]
@@ -8557,6 +8609,12 @@ async def burn_iso(
                     headers={"Retry-After": "10"},
                 )
             # A test burn writes nothing: it goes on without the check, as before.
+    if audio and not (probed_cd and probed_blank):
+        # Also for a test burn and for a used CD-RW: cdrdao opens and closes the tray by itself when the disc is not blank.
+        raise HTTPException(
+            status_code=409,
+            detail=AUDIO_CD_NEEDS_BLANK if probed_cd else "Could not see a blank CD in the drive. " + AUDIO_CD_NEEDS_BLANK,
+        )
     _require_drive()  # the check above may have found that the drive stopped answering
 
     # A rewritable batch has fixed disc slots: this burn goes to one of them (asked for, found by the serial on the disc, or the
@@ -8586,7 +8644,7 @@ async def burn_iso(
         fb = _load_batch()
         fcap = fb.get("capacity_sectors")
         if _batch_media(fb) == "cd" and isinstance(fcap, int) and fcap > 0:
-            _check_cd_image_fits(iso_sectors, fcap, "the CD-R")
+            _check_cd_image_fits(iso_sectors, fcap, "the CD-R", post_gap)
             capacity_checked = True
     if is_cd_iso or probed_cd:
         # xorriso counts CD speed in 1x = 176.4 kB/s steps. Below the drive's lowest CD speed, use that lowest one.
@@ -8600,14 +8658,18 @@ async def burn_iso(
         guardrail_notes.append(
             f"[note] The CD-R's capacity was not read, so it is not known whether this {iso_sectors:,}-sector image fits. Press Refresh on the drive card to check."
         )
-    if engine == "auto":
+    if audio:
+        engine = "cdrdao"
+    elif engine == "auto":
         rewritable = bool(slot_batch.get("rewritable")) if probed_rw is None else probed_rw
         engine = pick_burn_engine(iso_format, rewritable)
-    effective_engine = "xorriso" if dummy else engine
+    effective_engine = engine if audio else "xorriso" if dummy else engine
     if (probed_cd or is_cd_iso) and effective_engine == "growisofs":
         effective_engine = "xorriso"  # growisofs cannot write CD; xorriso's cdrecord mode can
         guardrail_notes.append("[note] A CD image or a CD in the drive: using xorriso, because growisofs cannot write CD.")
-    if effective_engine == "growisofs":
+    if audio:
+        cmd = []  # made below, when the files were checked
+    elif effective_engine == "growisofs":
         if is_bdr_iso:
             # Zero spare areas (defect management off) preserves exact LBA 0 -> PSN 0x00100000 alignment
             cmd = [
@@ -8647,7 +8709,7 @@ async def burn_iso(
             cmd.append("-eject")
         cmd.append(str(iso_path))
 
-    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else ('CD ' if is_cd_iso else '')}({effective_engine}) {iso_path.name} @ {spd}x"
+    label = f"{'[TEST BURN] ' if dummy else ''}Burn {'BD-R ' if is_bdr_iso else 'audio CD ' if audio else ('CD ' if is_cd_iso else '')}({effective_engine}) {iso_path.name} @ {spd}x"
     burn_meta: dict[str, Any] = {
         "iso": iso_path.name,
         "iso_path": str(iso_path),  # full path: writers of this ISO refuse while the burn is queued/running
@@ -8657,11 +8719,13 @@ async def burn_iso(
         "calibration": bool(is_calibration),  # the batch log files it as a calibration disc, not a good one
         # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
         "eject_with_helper": bool(
-            eject_after and effective_engine == "growisofs" and not is_calibration
+            eject_after and effective_engine in ("growisofs", "cdrdao") and not is_calibration
         ),
     }
     if is_cd_iso:
         burn_meta["iso_sectors"] = iso_sectors
+    if audio:
+        burn_meta["audio_cd"] = {"tracks": len(audio.get("tracks") or []), "minutes": audio.get("minutes")}
     if blank_mid:
         burn_meta["media_id"] = blank_mid  # stamped into a DVD's disc ID with its serial; logged in the batch history
     if out_meta.get("library_item_id"):
@@ -8706,6 +8770,14 @@ async def burn_iso(
     _refuse_if_iso_written(iso_path)
     if not iso_path.is_file():  # deleted or cleaned up while the drive was checked
         raise HTTPException(status_code=404, detail=f"{iso_path.name} was deleted in the meantime. Nothing was burned.")
+    if audio:
+        try:
+            toc, picture = audio_cd.burn_files(iso_path.parent, audio, iso_path)
+        except audio_cd.AlbumError as exc:
+            raise HTTPException(status_code=409, detail=f"{exc} Nothing was burned.")
+        cmd = audio_cd.cdrdao_command(DISC_DEVICE, toc, spd, simulate=dummy)
+        burn_meta["stamp_path"] = str(picture)  # the file that is burned, so the one that gets this disc's serial
+        guardrail_notes.append("[note] Audio CD with a picture: written by cdrdao, the music first and the picture as the last track.")
     job = start_job("burn", label, cmd, DATA_DIR, uses_drive=True, meta=burn_meta)
     for note in guardrail_notes:
         job.emit(note)
@@ -12341,6 +12413,8 @@ def _apply_mixtape_check(
     """What the Mixtape tab shows for a picked ISO: `reason` blocks the splice, `note` is only worth knowing, `room`
     is the most MB each ring can hold beside this disc's picture (None when nothing says where it is)."""
     out_dir = iso_path.parent
+    if _is_audio_cd(iso_path):
+        return {"reason": "This disc has music tracks, so it can't get a Mixtape. Use a disc image without music.", "note": None}
     room = _output_ring_room(iso_path, dvd_options)
     try:
         spec = _apply_mixtape_spec(
@@ -13361,6 +13435,7 @@ async def api_apply_mixtape_to_output(
     if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
     src_iso = _resolve_iso(item_id)
+    _refuse_audio_cd(src_iso, "This disc has music tracks, so it can't get a Mixtape. Use a disc image without music.")
     _refuse_if_iso_written(src_iso)  # a generate or another splice is still writing it (or its .part copy)
     if in_place:
         _refuse_if_iso_burning(src_iso)  # the splice replaces this ISO
