@@ -8811,7 +8811,8 @@ async def burn_iso(
         if out_meta.get("project_id"):
             burn_meta["project_id"] = out_meta["project_id"]
     if not is_calibration and not is_test_image:  # BD-R and DVD: either can hold a movie
-        if bd_mixtape.image_contents(iso_path) == "unfinished":
+        # (an image deleted during the drive check is refused below, with its own message)
+        if iso_path.is_file() and bd_mixtape.image_contents(iso_path) == "unfinished":
             raise HTTPException(status_code=409, detail="Writing the movie into this disc image stopped halfway, so it can't be burned. Build it again.")
         if movie := bd_mixtape.movie_kind(out_meta.get("mixtape")):
             guardrail_notes.append(f"[note] {bd_mixtape.LABELS[movie]} movie disc: {bd_mixtape.NOTES[movie]}")
