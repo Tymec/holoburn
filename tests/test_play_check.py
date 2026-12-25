@@ -428,3 +428,10 @@ def test_only_the_known_harmless_bluray_line_is_left_out():
     assert pc.problems(known + "\n" + known + "\n") == ""
     bad = "bluray.c:299: 00000.m2ts: no timestamp for SPN 6092 (got 0). clip 27000000-35100000."
     assert pc.problems(f"{known}\n{bad}\n[h264] error while decoding MB 3 4") == f"{bad}\n[h264] error while decoding MB 3 4"
+
+
+def test_the_avchd_block_in_the_index_is_not_a_fault():
+    known = "index_parse.c:245: _parse_indx_extension(): unknown extension 4096.256"
+    bad = "index_parse.c:245: _parse_indx_extension(): unknown extension 1.2"
+    assert pc.problems(known) == ""
+    assert pc.problems(f"{known}\n{bad}") == bad
