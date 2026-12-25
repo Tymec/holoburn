@@ -417,10 +417,24 @@ hologram on the rest.
 - The UDF, AACS, ECMA-130 and BDA documents linked above were read. So were the parts of the libudfread, cdrdao and libburn sources that matter here.
 - The radius tables were calculated twice.
 
+# Checked on the server's drive and images (2026-12-25)
+
+With `scripts/play_check.py`, which opens a disc the way player software does (libbluray, libdvdread, ffmpeg). The clip is
+180 s, 1080p at 24 fps, H.264. All discs carry a picture as well.
+
+| Disc | Checked on | Result |
+|---|---|---|
+| Blu-ray movie | **a real BD-RE**, read back from the drive that burned it | opens, right length, plays at the start, middle and end |
+| AVCHD on a DVD preset | image | the same, and all 4,320 frames decode without an error |
+| DVD video | image | opens, 180.0 s, MPEG-2 720x576 at 25 fps with AC-3, plays at the start, middle and end |
+| Music CD | image | `cdrdao show-toc` reads four songs and the data track. Tones, lengths and titles are right, and the picture part equals the ISO |
+
+libbluray writes "unknown extension 4096.256" for every AVCHD index. That is the block that marks a disc as AVCHD, not a fault.
+
 # Not checked
 
-- Anything on a real disc, drive or player.
-- `udfinfo`, `bd_info`, `cd-info`, `cdrdao`: not installed on the research machine. Nothing was run with them.
+- Any real player (PS3, Blu-ray, DVD or CD player). Of the four, only the Blu-ray movie was burned to a real disc.
+- `udfinfo`, `bd_info`, `cd-info`, `cdrdao`: not installed on the research machine. Only `cdrdao` was run later, on the server.
 - tsMuxeR on arm64.
 - AVCHD on a DVD: a real converted film in the image, and any player. Exactly 24 fps is copied as it is, but the "24p" of AVCHD
   may only mean 23.976. A player must also find the anchor at N-256 from the length of the burned disc, which is the image's
