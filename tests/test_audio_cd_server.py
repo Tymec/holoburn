@@ -150,7 +150,7 @@ def test_the_staging_shows_the_disc_before_it_is_built(rig):
 
 
 def test_the_option_follows_the_disc_type(rig):
-    client = rig("one.mp3", cd_player=False)
+    client = rig("one.mp3", cd_player=False, player_auto=False)
     assert look(client)["audio_cd"] is None and look(client)["cd_problem"] is None
     r = client.post(URL, data={"cd_player": "true", "preset": DVD})
     assert (r.status_code, r.json()["detail"]) == (400, ac.PRESET_PROBLEM)

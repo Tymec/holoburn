@@ -92,6 +92,27 @@ Good to know:
 - A game that saves into its own folder can't do that on a disc. Copy the folder to the computer first.
 - A disc with **Also play in a DVD player** can't hold a folder like this.
 
+## Which player the disc is for
+
+**Choose the player automatically** is on by default. HoloBurn looks at your files and at the disc type, and the tab shows what it picked and why:
+
+| Disc | Your files | What you get |
+|---|---|---|
+| CD | only songs | a disc for CD players |
+| Single layer DVD | some music or video | a disc that also plays in a DVD player |
+| 25 GB Blu-ray | exactly one film | a disc for Blu-ray players |
+| Any | anything else, or it does not fit | a data disc for computers |
+
+- To choose yourself, use the switch for that player. That turns the automatic choice off. Turn **Choose the player automatically** on again to go back.
+- Each new disc gets its own choice, so the same songs can become an audio CD today and a DVD tomorrow.
+- It makes a data disc when the picture runs through the files, when you add a folder as it is, with a middle ring on a DVD or Blu-ray disc, and when a DVD copy would leave less than 15 mm for the picture.
+- It never picks AVCHD (HD film on a DVD), because few players read it. Turn that on yourself.
+- A film that has to be converted for a Blu-ray player can take hours. The tab says so before you build.
+- Files you added before this option existed keep the settings they had.
+- **Clear All** turns the automatic choice on again.
+
+An assistant can set it with the `mixtape` tool (`action=config`, `player_auto=true`), and the API with `POST /api/mixtape/staging/config`.
+
 ## Play it in a DVD player
 
 **Not tested on a real DVD player yet.** The disc image is checked by software only. Burn a test disc and try it in your player before you rely on it, or give it to someone.
@@ -100,7 +121,7 @@ The option **Also play in a DVD player** turns the Mixtape's audio and video fil
 
 | On screen | In the API | Values | What it does |
 |---|---|---|---|
-| **Also play in a DVD player** | `dvd_player` | off (default), on | Adds the DVD-Video part (the `VIDEO_TS` folder). |
+| **Also play in a DVD player** | `dvd_player` | chosen automatically (default), on, off | Adds the DVD-Video part (the `VIDEO_TS` folder). |
 | **TV system** | `tv` | `pal` (default), `ntsc` | Use `pal` in Europe and `ntsc` in North America and Japan. |
 | **Picture shape** | `aspect` | `16:9` (default), `4:3` | The shape of the TV screen. |
 | **Keep the original files too** | `keep_originals` | on (default), off | Keeps your files on the disc for computers too. Off saves their space. |
@@ -193,4 +214,4 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 ## Limits
 
 - With several copies (**Copies Around Disc**), all copies are made to fit the same way, because they all reach equally far out.
-- Without **Also play in a DVD player** or **This disc plays in a CD player** (or `bd_player` for a Blu-ray disc) it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.
+- When no player is chosen, it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.

@@ -2451,6 +2451,16 @@
           <p class="hint hidden" id="mixtape-cd-unused">A disc for CD players holds only the songs, so the guide, the playlist, the volume label and the folders have no effect.</p>
           <p class="hint hidden" id="mixtape-bd-unused">A disc for Blu-ray players holds only the film, so the guide, the playlist and the folders have no effect.</p>
 
+          <!-- The player is picked for the files and the disc (_auto_player in server.py); the three switches below override it -->
+          <div class="mixtape-dvd" id="mixtape-player">
+            <label class="checkbox-inline">
+              <input type="checkbox" role="switch" id="mixtape-player-auto" aria-describedby="mixtape-player-help" />
+              <span>Choose the player automatically</span>
+            </label>
+            <p class="hint" id="mixtape-player-help">HoloBurn picks a CD, DVD or Blu-ray player for your files and the disc type. To choose yourself, use the switch below.</p>
+            <p class="mixtape-cd-summary" id="mixtape-player-pick" role="status"></p>
+          </div>
+
           <!-- Songs as music tracks of a CD (audio_cd.py) -->
           <div class="mixtape-dvd hidden" id="mixtape-cd">
             <label class="checkbox-inline" id="mixtape-cd-label">

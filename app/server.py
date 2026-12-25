@@ -6299,7 +6299,7 @@ async def generate_hologram(
             *parallax.hologram_reach(50.0, False, 0.0, 0.0, aspect=1.0), "The hologram overlaps",
             "Remove Mixtape files, or switch the data ring zone.",
         ) if patches else None
-        await _bd_film_ready()
+        await _bd_film_ready(preset)
         mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True, covered=covered)
         space = _mixtape_space(mix_spec)
     asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
@@ -6732,7 +6732,7 @@ async def generate_tilt(
             shutil.copy2(smp_path, p)
             pictures.append((idx, p))
     aspects = [_viewed_aspect(p) for _, p in pictures]
-    await _bd_film_ready(mixtape_enabled)
+    await _bd_film_ready(preset, mixtape_enabled)
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     space, picture_fit = _mixtape_space(mix_spec), None
     asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
@@ -7004,7 +7004,7 @@ async def generate_art2d(
             raise HTTPException(status_code=400, detail="Could not read the picture. Save it as PNG or JPG and pick it again.")
         width, move_x, move_y, rotate = math.floor(max(ring_w, ring_h) * 100) / 100, 0.0, round(move_y, 2), 0.0
     use_bdr = is_bdr_preset(preset, PRESETS_DIR)
-    await _bd_film_ready(mixtape_enabled)
+    await _bd_film_ready(preset, mixtape_enabled)
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     space, picture_fit, drawn_gap = _mixtape_space(mix_spec), None, repeat_gap
     asked = {"width": width, "move_x": move_x, "move_y": move_y}  # what the project keeps
@@ -7835,7 +7835,7 @@ async def generate_zoetrope(
             canvas_mm = 2 * dvd_geometry(preset, PRESETS_DIR)["outerRadiusMm"]
         except ValueError:
             pass  # an unknown preset: _art2d_solve_cmd refuses it below
-    await _bd_film_ready(mixtape_enabled)
+    await _bd_film_ready(preset, mixtape_enabled)
     mix_spec = _prepare_mixtape_splice_spec(out_dir, out_iso, preset, slug, form_enabled=True) if mixtape_enabled else None
     space, picture_fit, frame_aspect = _mixtape_space(mix_spec), None, _frame_aspect(extracted)
     band = whole = parallax.zoetrope_band(len(extracted), frame_aspect)
@@ -12235,16 +12235,86 @@ def _bd_player_film(preset: str, files: list[dict[str, Any]], zone: str, total_s
     return bd_mixtape.check_film([(n, p) for n, p in paths if p], preset, zone, PRESETS_DIR, total_sectors)
 
 
-async def _bd_film_ready(wanted: bool = True, options: Optional[dict[str, Any]] = None) -> None:
+async def _bd_film_ready(preset: str, wanted: bool = True, options: Optional[dict[str, Any]] = None) -> None:
     """Look at the staged film in a thread, so _prepare_mixtape_splice_spec finds the answer ready on the event loop."""
     def look() -> None:
         doc = _load_mixtape_staging()
-        if _bd_player_wanted(doc, options) and bd_mixtape.tools_available():
+        if _player_is_auto(doc, options):
+            _auto_player(doc, preset)  # looks at the film (or the songs) when this disc could have a player
+        elif _bd_player_wanted(doc, options) and bd_mixtape.tools_available():
             # Any preset does: the look at the file is the slow part, and a Blu-ray and a DVD disc share it.
             _bd_player_film("bdr-25-htl", doc["files"], doc["zone"])
 
     if wanted:
         await asyncio.to_thread(look)
+
+
+PLAYER_KEYS = ("dvd_player", "cd_player", "bd_player")
+AUTO_PICTURE_MM = 15.0  # what a DVD player copy picked by itself must leave for the picture
+
+
+def _player_is_auto(doc: dict[str, Any], options: Optional[dict[str, Any]] = None) -> bool:
+    """HoloBurn picks the player: the staging says so and the call's own options name none."""
+    return bool(doc.get("player_auto")) and all((options or {}).get(k) is None for k in PLAYER_KEYS)
+
+
+def _auto_player(doc: dict[str, Any], preset: str) -> tuple[Optional[str], str]:
+    """(dvd_player, cd_player, bd_player or None for a data disc, why) for the staged files on this preset's disc. It only
+    names a player whose disc can be made. AVCHD is never picked: few players read it. The first look at a film can take
+    minutes: not on the event loop."""
+    files = doc["files"]
+    if not files:
+        return None, "Add files and HoloBurn picks the player."
+    if doc["hidden"]:
+        return None, "Data disc: the picture runs through the files."
+    if _has_tree(files):
+        return None, "Data disc: a folder goes on as it is."
+    media = media_kinds.preset_media(preset, PRESETS_DIR)
+    if media == "cd":
+        problem = _cd_player_problem(preset, files)
+        if not problem:
+            try:
+                album = _cd_player_album(preset, files)[1]
+            except HTTPException as exc:
+                problem = str(exc.detail)
+            else:
+                problem = "not all files are songs." if album["not_songs"] else album["error"]
+        return (None, f"Data disc: {problem}") if problem else ("cd_player", "CD player: all files are songs.")
+    if doc["zone"] == "middle":
+        return None, "Data disc: a disc for a player cannot use the middle ring."
+    if media == "bdr":
+        if len(files) != 1 or not bd_mixtape.is_film(str(files[0].get("name") or "")):
+            return None, "Data disc: a Blu-ray player needs exactly one film and no other files."
+        problem = _bd_player_problem(preset, files) or _bd_player_film(preset, files, doc["zone"])["error"]
+        return (None, f"Data disc: {problem}") if problem else ("bd_player", "Blu-ray player: the file is one film.")
+    if not any(dvd_video.converts(Path(str(f.get("name") or ""))) for f in files):
+        return None, "Data disc: there is no music or video for a DVD player."
+    if problem := _dvd_problem(preset):
+        return None, f"Data disc: {problem}"
+    layout = _mixtape_layout(
+        files, dvd_player=True, keep_originals=doc["keep_originals"], preset=preset, zone=doc["zone"], include_guide=doc["include_guide"],
+        presets_dir=PRESETS_DIR, outer_max_mb=doc["outer_max_mb"], inner_max_mb=doc["inner_max_mb"], **_with_placing(doc, None),
+    )
+    if unreadable := layout["dvd_video"]["unreadable"]:
+        return None, f"Data disc: '{unreadable[0]}' cannot be read as audio or video."
+    if layout.get("limit_error") or not layout["fits"]:
+        return None, "Data disc: a copy for DVD players does not fit too."
+    if layout["holo_width_mm"] < AUTO_PICTURE_MM:
+        return None, "Data disc: a copy for DVD players leaves too little room for the picture."
+    return "dvd_player", "DVD player: the files have music or video."
+
+
+def _with_auto_player(doc: dict[str, Any], preset: str, options: Optional[dict[str, Any]], build: Any) -> dict[str, Any]:
+    """build(options) with the player that fits the files named in the options. An automatic choice never refuses a disc:
+    when that one can't be made, the files go on as data."""
+    options = {k: v for k, v in (options or {}).items() if v is not None}
+    player = _auto_player(doc, preset)[0]
+    if player:
+        try:
+            return build({**options, player: True})
+        except HTTPException:
+            pass
+    return build({**options, "dvd_player": False})
 
 
 def _bd_player_spec(
@@ -12340,6 +12410,7 @@ def _default_mixtape_staging() -> dict[str, Any]:
         "inner_max_mb": 0.0,
         "include_guide": True,
         "include_playlist": True,  # Audio/playlist.m3u, made at build time when the Audio folder has 2+ MP3s
+        "player_auto": True,  # HoloBurn picks one of the three below for the files and the disc (_auto_player); all three are off then
         "dvd_player": False,  # also write DVD-Video (dvd_video.py), so the disc plays in a DVD player
         "cd_player": False,  # the songs become music tracks of a CD (audio_cd.py), so the disc plays in a CD player
         "bd_player": False,  # one film becomes a Blu-ray movie disc (bd_mixtape.py), so the disc plays in a Blu-ray player
@@ -12359,6 +12430,7 @@ def _normalize_dvd_settings(doc: dict[str, Any]) -> None:
     doc["bd_player"] = bool(doc.get("bd_player", False))
     if doc["bd_player"]:  # one disc is for one kind of player
         doc["cd_player"] = doc["dvd_player"] = False
+    doc["player_auto"] = bool(doc.get("player_auto", True)) and not any(doc[k] for k in PLAYER_KEYS)  # a named player wins
     doc["tv"] = doc.get("tv") if doc.get("tv") in dvd_video.TV else "pal"
     doc["aspect"] = doc.get("aspect") if doc.get("aspect") in dvd_video.ASPECTS else "16:9"
     doc["keep_originals"] = bool(doc.get("keep_originals", True))
@@ -12426,6 +12498,8 @@ def _load_mixtape_staging() -> dict[str, Any]:
                 raw = json.loads(MIXTAPE_MANIFEST_FILE.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
                     doc.update(raw)
+                    if "player_auto" not in raw:  # an older manifest: files staged before keep the choice made for them
+                        doc["player_auto"] = not raw.get("files")
             except Exception:
                 pass
         doc["enabled"] = bool(doc.get("enabled", False))
@@ -12487,6 +12561,12 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
 
 def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     doc = _load_mixtape_staging()
+    hidden_problem = _hidden_problem(preset, doc)
+    auto_note = None
+    if doc["player_auto"]:  # only shown: the staged ones stay off, so another disc can get another player
+        player, auto_note = _auto_player(doc, preset)
+        if player:
+            doc[player] = True
     dvd_problem = _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)
     cd_problem = _cd_player_problem(preset, doc["files"])
     album = None
@@ -12495,7 +12575,6 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
             plan, album = _cd_player_album(preset, doc["files"])
         except HTTPException as exc:  # the batch's blank is too small for this preset
             cd_problem = str(exc.detail)
-    hidden_problem = _hidden_problem(preset, doc)
     bd_problem = _bd_player_problem(preset, doc["files"])
     film = _bd_player_film(preset, doc["files"], doc["zone"]) if doc["bd_player"] and not bd_problem else None
     layout = _cd_player_layout(preset, doc["files"], plan, album) if album else bd_mixtape.movie_layout(
@@ -12527,6 +12606,8 @@ def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
         "hidden_problem": hidden_problem,  # why hidden can't be used with this preset or these options (null when it can)
         "include_guide": doc["include_guide"],
         "include_playlist": doc["include_playlist"],
+        "player_auto": doc["player_auto"],
+        "player_note": auto_note,  # with player_auto: what was picked for this preset and why (else null)
         "dvd_player": doc["dvd_player"],
         "tv": doc["tv"],
         "aspect": doc["aspect"],
@@ -12704,6 +12785,11 @@ def _apply_mixtape_spec(
     """The splice spec for putting the staged Mixtape into a finished ISO, or HTTPException with why it can't."""
     meta = _read_json_dict(src_iso.parent / "meta.json")
     old = _read_json_dict(src_iso.parent / "mixtape.json")
+    if _player_is_auto(doc := _load_mixtape_staging(), dvd_options):
+        return _with_auto_player(doc, str(meta.get("preset") or "dvd-5-120mm"), dvd_options, lambda options: _apply_mixtape_spec(
+            src_iso, target_dir, target_iso, volume_label=volume_label, zone=zone, include_guide=include_guide, copy_from=copy_from,
+            outer_max_mb=outer_max_mb, inner_max_mb=inner_max_mb, dvd_options=options, placing=placing,
+        ))
     if meta.get("media_type") != "cd" and not old.get("dvd_video") and src_iso.is_file():  # a Blu-ray movie disc is finished
         kind = bd_mixtape.disc_kind(str(meta.get("preset") or "dvd-5-120mm"), PRESETS_DIR)
         if problem := bd_mixtape.image_problem(src_iso, movie=_bd_player_wanted(_load_mixtape_staging(), dvd_options), kind=kind):
@@ -12814,6 +12900,18 @@ def _output_ring_room(
 
 
 def _prepare_mixtape_splice_spec(
+    out_dir: Path, out_iso: Path, preset: str, hologram_name: str, *, dvd_options: Optional[dict[str, Any]] = None, **kw: Any
+) -> Optional[dict[str, Any]]:
+    """_mixtape_spec_for, with the player picked for the files and this preset while that is automatic."""
+    doc = _load_mixtape_staging()
+    if not _player_is_auto(doc, dvd_options) or not (kw.get("force_enabled") or kw.get("form_enabled") or doc["enabled"]):
+        return _mixtape_spec_for(out_dir, out_iso, preset, hologram_name, dvd_options=dvd_options, **kw)
+    return _with_auto_player(
+        doc, preset, dvd_options, lambda options: _mixtape_spec_for(out_dir, out_iso, preset, hologram_name, dvd_options=options, **kw),
+    )
+
+
+def _mixtape_spec_for(
     out_dir: Path,
     out_iso: Path,
     preset: str,
@@ -12832,7 +12930,7 @@ def _prepare_mixtape_splice_spec(
     dvd_options: Optional[dict[str, Any]] = None,
     placing: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
-    """`dvd_options`: dvd_player, bd_player, tv, aspect, keep_originals that replace the staged ones (None keeps them).
+    """`dvd_options`: dvd_player, bd_player, cd_player, tv, aspect, keep_originals that replace the staged ones (None keeps them).
     `placing`: the same for hidden, share and middle_mm (see _with_placing).
     `iso_sectors`: the sector count the disc will have, when it is not that of an ISO file on disk (a CD rebuild)."""
     doc = _load_mixtape_staging()
@@ -12874,7 +12972,7 @@ def _prepare_mixtape_splice_spec(
             out_dir, out_iso, preset, hologram_name, snapshot_files, volume_label=volume_label, zone=zone, copy_from=copy_from_iso, covered=covered,
         )
 
-    if doc["cd_player"]:
+    if dvd.pop("cd_player", doc["cd_player"]):
         if force_enabled:  # into a finished ISO
             raise HTTPException(status_code=409, detail=CD_PLAYER_APPLY_REFUSED)
         if hidden:
@@ -13184,9 +13282,18 @@ async def api_mixtape_update_config(
     hidden: Optional[bool] = Form(default=None),
     share: Optional[float] = Form(default=None),
     middle_mm: Optional[float] = Form(default=None),
+    player_auto: Optional[bool] = Form(default=None),
 ) -> dict[str, Any]:
     doc = _load_mixtape_staging()
     _check_dvd_options(tv, aspect)
+    if player_auto and (dvd_player or cd_player or bd_player):
+        raise HTTPException(status_code=400, detail="Choose a player, or let HoloBurn choose it (player_auto), not both.")
+    if player_auto is not None:
+        doc["player_auto"] = player_auto
+        if player_auto:
+            doc["dvd_player"] = doc["cd_player"] = doc["bd_player"] = False
+    elif any(v is not None for v in (dvd_player, cd_player, bd_player)):
+        doc["player_auto"] = False  # the owner's own choice, also when it is "no player"
     doc.update(_with_placing(doc, {"hidden": hidden, "share": share, "middle_mm": middle_mm}))
     if dvd_player and (problem := _dvd_problem(preset) or (dvd_video.TREE_REFUSED if _has_tree(doc["files"]) else None)):
         raise HTTPException(status_code=400, detail=problem)
@@ -13830,6 +13937,7 @@ async def api_mixtape_clear_staging(preset: str = "dvd-5-120mm") -> dict[str, An
                     pass
     doc["files"] = []
     doc["enabled"] = False
+    doc["player_auto"] = True  # the choice was made for the files that are gone
     _save_mixtape_staging(doc)
     return await asyncio.to_thread(_mixtape_staging_payload, preset=preset)
 
@@ -13855,8 +13963,9 @@ async def api_apply_mixtape_to_output(
 ) -> dict[str, Any]:
     if item_id in CALIBRATION_RANDOM_ISOS:
         raise HTTPException(status_code=400, detail="Cannot apply Mixtape to calibration random ISO.")
-    await _bd_film_ready(options={"dvd_player": dvd_player, "bd_player": bd_player})
     src_iso = _resolve_iso(item_id)
+    preset = str(_read_json_dict(src_iso.parent / "meta.json").get("preset") or "dvd-5-120mm")
+    await _bd_film_ready(preset, options={"dvd_player": dvd_player, "bd_player": bd_player})
     _refuse_audio_cd(src_iso, "This disc has music tracks, so it can't get a Mixtape. Use a disc image without music.")
     _refuse_if_iso_written(src_iso)  # a generate or another splice is still writing it (or its .part copy)
     if in_place:
