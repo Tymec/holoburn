@@ -504,6 +504,12 @@ class MixtapeInputFile:
     generated: bool = False  # HoloBurn's own guide / playlist: not counted against the ring limits
     fixed_lba: Optional[int] = None  # placed by the caller (VIDEO_TS, see dvd_video.py): not ring placed, folder as is
     path: str = ""  # its own folder path from the disc root (clean_tree_path); "" = in `folder`
+    open_data: Optional[Callable[[], Any]] = None  # opens a stream with the bytes, instead of source_path (needs size_bytes)
+    fixed_extents: Optional[list[tuple[int, int]]] = None  # like fixed_lba, in pieces: (LBA, bytes), whole sectors but the last
+
+    def __post_init__(self) -> None:
+        if self.fixed_extents:
+            self.fixed_lba = self.fixed_extents[0][0]
 
     def resolved_size(self) -> int:
         if self.inline_bytes is not None:
@@ -858,7 +864,8 @@ class Spread:
 
 
 def _spread_profile(
-    need: int, share: float, r0: float, per_mm2: float, sign: int, two_sided: bool, room: int
+    need: int, share: float, r0: float, per_mm2: float, sign: int, two_sided: bool, room: int,
+    soft_from_mm: float = SOFT_EDGE_FROM_MM,
 ) -> tuple[list[float], list[float], float]:
     """How the files thin out over the area: (distances from its start in sectors, file sectors up to there, soft edge in
     mm). It starts at radius `r0` and grows outwards (sign 1) or inwards (-1) until it holds `need` file sectors. The
@@ -866,7 +873,7 @@ def _spread_profile(
     narrower when the free range has no room for all of it."""
     flat = need / (share * per_mm2)  # the area in mm² / pi without a soft edge
     flat_end = math.sqrt(max(0.0, r0 * r0 + sign * flat))
-    edges = [SOFT_EDGE_MM * k / 4 for k in (4, 3, 2, 1)] if abs(flat_end - r0) >= SOFT_EDGE_FROM_MM else []
+    edges = [SOFT_EDGE_MM * k / 4 for k in (4, 3, 2, 1)] if abs(flat_end - r0) >= soft_from_mm else []
     for edge in edges:
         # `need` = the flat area minus what the edges leave out, solved for the end radius r1 (a quadratic equation).
         near_loss = edge * (r0 + edge / 3) if two_sided else 0.0
@@ -899,7 +906,7 @@ def _spread_profile(
 
 def spread_spans(
     sizes: list[int], share: float, start: int, end: int, grow: str, radii: tuple[float, float], total_sectors: int,
-    align: int = 1,
+    align: int = 1, *, piece_um: float = PIECE_UM, vary: bool = True, soft_from_mm: float = SOFT_EDGE_FROM_MM,
 ) -> Spread:
     """Spread whole files as thin rings with picture between them, in the free LBAs start..end-1 (both on a cluster).
 
@@ -908,7 +915,10 @@ def spread_spans(
     hub outwards ("inner"), or outwards from `start` with a soft edge on both sides ("middle").
     Neighbours up to PIECE_UM wide together share a piece. A piece of n sectors gets a slot of n / share sectors (more in
     the soft edge) and lies in it at an offset that the golden ratio varies, so there is no fixed step and the same files
-    always get the same places. Every start is on a cluster, and the rest of a file's last cluster belongs to it."""
+    always get the same places. Every start is on a cluster, and the rest of a file's last cluster belongs to it.
+
+    The keyword options are for the test disc (scripts/hidden_test_disc.py): `piece_um` 0 gives every file its own ring,
+    without `vary` every piece starts its slot (a fixed step), and `soft_from_mm` lets a narrower area have a soft edge."""
     if problem := share_problem(share):
         raise ValueError(problem)
     secs = [_align_up(max(0, n), align) for n in sizes]
@@ -923,7 +933,7 @@ def spread_spans(
     inwards = grow == "outer"
     r0 = math.sqrt(r_in**2 + (end if inwards else start) / per_mm2)
     sign = -1 if inwards else 1
-    xs, held, edge = _spread_profile(need, share, r0, per_mm2, sign, grow == "middle", room)
+    xs, held, edge = _spread_profile(need, share, r0, per_mm2, sign, grow == "middle", room, soft_from_mm)
 
     def distance(files_before: int) -> float:
         """How far from the start of the area the given number of file sectors reaches."""
@@ -939,7 +949,7 @@ def spread_spans(
     slot_start = 0.0
     while pos < len(order):
         r = math.sqrt(r0 * r0 + sign * slot_start / per_mm2)
-        most = PIECE_UM / 1000 * 2 * per_mm2 * r
+        most = piece_um / 1000 * 2 * per_mm2 * r
         first, n = pos, secs[order[pos]]
         pos += 1
         while pos < len(order) and n + secs[order[pos]] <= most:
@@ -947,7 +957,7 @@ def spread_spans(
             pos += 1
         placed += n
         slot_end = distance(placed)
-        offset = pieces * GOLDEN % 1.0 * (slot_end - slot_start - n)
+        offset = pieces * GOLDEN % 1.0 * (slot_end - slot_start - n) if vary else 0.0
         piece = max(taken, int(slot_start + offset) // align * align)
         for i in order[first:pos]:
             at[i] = piece
@@ -1618,6 +1628,7 @@ def _build_tree(
             iso_name=f"{iso_base};1",
             joliet_name=f"{jol_base};1",
             joliet_display=jol_base,
+            extents=list(inp.fixed_extents or []),  # their number sets the size of the directory
         )
         node["files"].append(pf)
         placed[k] = pf
@@ -1841,7 +1852,7 @@ def build_iso_filesystem_plan(
                     file_lba += _sectors_for_bytes(c)
 
     for pf in all_files:
-        if pf.inp.fixed_lba is not None:
+        if pf.inp.fixed_lba is not None and not pf.inp.fixed_extents:
             lba, pf.extents = pf.inp.fixed_lba, []
             for c in _file_extent_chunks(pf.size):
                 pf.extents.append((lba, c))
@@ -2284,7 +2295,8 @@ def _wipe_old_mixtape(
     if not previous:
         return
     spans = [(0, int(previous.get("metadata_sectors") or 0))]
-    spans += [(int(f["start_lba"]), int(f["sectors"])) for f in previous.get("files") or []]
+    for f in previous.get("files") or []:
+        spans += [(int(a), int(n)) for a, n in f.get("extents") or [(f["start_lba"], f["sectors"])]]
     emit("[mixtape] Clearing the old Mixtape from the image...")
     if previous.get("hidden"):
         emit("[warning] The picture ran through the old files. Where they were it now has thin dark rings; generate the disc again to get rid of them.")
@@ -2301,6 +2313,18 @@ def _wipe_old_mixtape(
                 left -= n
         iso_f.flush()
         os.fsync(iso_f.fileno())
+
+
+def _write_pieces(iso_f: Any, extents: list[tuple[int, int]], done: int, data: bytes) -> None:
+    """Write `data`, the bytes of a split file from byte `done` on, into the file's pieces."""
+    first, view = 0, memoryview(data)
+    for lba, length in extents:
+        if view and done < first + length:
+            n = min(len(view), first + length - done)
+            iso_f.seek(lba * SECTOR_SIZE + done - first)
+            iso_f.write(view[:n])
+            done, view = done + n, view[n:]
+        first += length
 
 
 def _write_plan(
@@ -2333,16 +2357,22 @@ def _write_plan(
                 iso_f.seek(start_lba * SECTOR_SIZE)
                 written = 0
                 if pf.inp.inline_bytes is not None:
-                    iso_f.write(pf.inp.inline_bytes)
+                    if pf.inp.fixed_extents:
+                        _write_pieces(iso_f, pf.extents, 0, pf.inp.inline_bytes)
+                    else:
+                        iso_f.write(pf.inp.inline_bytes)
                     written = len(pf.inp.inline_bytes)
-                elif pf.inp.source_path is not None:
-                    with pf.inp.source_path.open("rb") as src:
+                elif pf.inp.open_data is not None or pf.inp.source_path is not None:
+                    with pf.inp.open_data() if pf.inp.open_data is not None else pf.inp.source_path.open("rb") as src:
                         while True:
                             stop_if_cancelled()
                             chunk = src.read(chunk_buf_size)
                             if not chunk:
                                 break
-                            iso_f.write(chunk)
+                            if pf.inp.fixed_extents:
+                                _write_pieces(iso_f, pf.extents, written, chunk)
+                            else:
+                                iso_f.write(chunk)
                             written += len(chunk)
                 else:
                     raise ValueError(f"Mixtape file '{pf.joliet_display}' has no data source")
@@ -2363,6 +2393,7 @@ def _write_plan(
                     "size_bytes": pf.size,
                     "start_lba": start_lba,
                     "sectors": sec_cnt,
+                    **({"extents": [[lba, _align_up(_sectors_for_bytes(n), file_align)] for lba, n in pf.extents]} if pf.inp.fixed_extents else {}),
                 }
             )
             if idx == len(plan["placed_files"]) or idx % log_every == 0:
