@@ -211,7 +211,7 @@ def test_a_folder_as_it_is(rig):
 
 @pytest.mark.parametrize("preset", [CD])
 def test_the_option_follows_the_disc_type(rig, preset):
-    client = rig("film.mkv", bd_player=False)
+    client = rig("film.mkv", bd_player=False, player_auto=False)
     assert look(client, BD)["bd_movie"] is None and look(client, BD)["bd_problem"] is None
     r = client.post(URL, data={"bd_player": "true", "preset": preset})
     assert (r.status_code, r.json()["detail"]) == (400, bm.PRESET_PROBLEM)

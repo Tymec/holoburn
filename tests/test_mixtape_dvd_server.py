@@ -68,6 +68,7 @@ def leftovers() -> list[Path]:
 
 
 def test_settings_are_validated_and_stored(staged, monkeypatch):
+    server._save_mixtape_staging({**staged, "player_auto": False})
     client = TestClient(server.app)
     got = client.get("/api/mixtape/staging").json()
     assert (got["dvd_player"], got["tv"], got["aspect"], got["keep_originals"]) == (False, "pal", "16:9", True)
@@ -96,6 +97,7 @@ def test_not_for_cd_or_blu_ray(staged, tmp_path, preset):
 
 
 def test_off_keeps_the_ordinary_spec(staged, tmp_path):
+    server._save_mixtape_staging({**staged, "player_auto": False})
     spec = server._prepare_mixtape_splice_spec(tmp_path, tmp_path / "x.iso", "dvd-5-120mm", "x", force_enabled=True)
     assert not {"dvd_player", "tv", "aspect", "keep_originals", "reach_mm", "estimated_dvd_bytes"} & set(spec)
 

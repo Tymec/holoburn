@@ -387,6 +387,7 @@ def stage(client, media, name, src="tone128.mp3"):
 
 
 def test_playlist_and_track_list_are_made_at_build_time(client, media, splice):
+    client.post("/api/mixtape/staging/config", data={"player_auto": "false"})  # a data disc, also where dvdauthor is installed
     stage(client, media, "02 - B.mp3")
     assert ("Audio", "playlist.m3u") not in splice()  # one track: no playlist
     stage(client, media, "01 - A.mp3")
