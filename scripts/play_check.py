@@ -398,7 +398,10 @@ def run(cmd, checks, timeout):
 
 # libbluray says this for every tsMuxeR disc: the first picture starts a few packets into the stream (after the stream
 # tables), so there is no picture at packet 0 itself. The index is right and players start at that first picture.
-HARMLESS = re.compile(r"^bluray\.c:\d+: \S+: no timestamp for SPN 0 \(got 0\)\. clip \d+-\d+\.$")
+# The second line is said for every AVCHD index: 0x1000/0x0100 is the block that marks a disc as AVCHD, and libbluray
+# does not know it.
+HARMLESS = re.compile(r"^(bluray\.c:\d+: \S+: no timestamp for SPN 0 \(got 0\)\. clip \d+-\d+\."
+                      r"|index_parse\.c:\d+: _parse_indx_extension\(\): unknown extension 4096\.256)$")
 
 
 def problems(err):
