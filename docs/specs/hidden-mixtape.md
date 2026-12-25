@@ -298,6 +298,24 @@ The fixed file system stays at the hub. If the bands need more data than planned
 
 Go ahead if at 35 cm the 12 and 20 µm bands show no rings at 25 % share, and all unsplit files match on all three systems.
 
+### First results (BD-RE, 2026-12-25)
+
+Made with `scripts/hidden_test_disc.py`, burned at 2x, read back in the drive that burned it (Linux). The look is not judged yet.
+
+- **Reading: all 412 files (5,994 MB) match their hashes**, in every band, the file in 40 pieces included.
+- **Time**, read straight from the drive with no cache:
+
+| Read | Speed |
+|---|---|
+| whole 40 MB file, solid ring | 8.9 MB/s |
+| 39 MB in one run, at the place of the split file | 9.5 MB/s |
+| the 39 MB file in 40 pieces, spread over 154 MB | 5.6 MB/s (twice) |
+| three normal files, 50 % share | 8.1 MB/s |
+| three normal files, next to the split file | 8.5 MB/s |
+
+So a split file reads at about 60 % of the normal speed, and hiding files at 25 or 50 % share costs about 5 to 15 %.
+Windows and macOS still have to read the split file before large files are split in the app.
+
 ## Not checked, open doubts
 
 - The haze on DVD and the real look of both disc types. This is the biggest doubt, above all for black backgrounds.
