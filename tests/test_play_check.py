@@ -421,3 +421,10 @@ def test_a_dvd_that_libdvdread_cannot_open_fails(tmp_path):
     iso = udf_image(tmp_path / "dvd.iso", {"VIDEO_TS/VIDEO_TS.IFO": vmg(1)})
     result = pc.check(str(iso), opts())
     assert not result.ok and not by_name(result)["title 1: opens"]["ok"]
+
+
+def test_only_the_known_harmless_bluray_line_is_left_out():
+    known = "bluray.c:299: 00000.m2ts: no timestamp for SPN 0 (got 0). clip 27000000-35100000."
+    assert pc.problems(known + "\n" + known + "\n") == ""
+    bad = "bluray.c:299: 00000.m2ts: no timestamp for SPN 6092 (got 0). clip 27000000-35100000."
+    assert pc.problems(f"{known}\n{bad}\n[h264] error while decoding MB 3 4") == f"{bad}\n[h264] error while decoding MB 3 4"

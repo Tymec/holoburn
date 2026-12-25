@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import signal
 import stat
 import struct
@@ -395,6 +396,16 @@ def run(cmd, checks, timeout):
     return proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
+# libbluray says this for every tsMuxeR disc: the first picture starts a few packets into the stream (after the stream
+# tables), so there is no picture at packet 0 itself. The index is right and players start at that first picture.
+HARMLESS = re.compile(r"^bluray\.c:\d+: \S+: no timestamp for SPN 0 \(got 0\)\. clip \d+-\d+\.$")
+
+
+def problems(err):
+    """The error output without the lines known to be harmless."""
+    return "\n".join(line for line in err.splitlines() if line.strip() and not HARMLESS.match(line.strip()))
+
+
 def tail(text, lines=4):
     return " | ".join(text.strip().splitlines()[-lines:])[:600]
 
@@ -444,7 +455,8 @@ def decode(name, input_args, at, checks, opts):
     frames = values.get("frame", "0").strip()
     micro = values.get("out_time_us", "0").strip()
     got = (frames.isdigit() and int(frames) > 0) or (micro.isdigit() and int(micro) > 0)
-    if code or err.strip():
+    err = problems(err)
+    if code or err:
         return checks.add(name, False, tail(err) or f"exit code {code}")
     return checks.add(name, got, f"from {at:.1f} s" if got else f"nothing was decoded from {at:.1f} s")
 
