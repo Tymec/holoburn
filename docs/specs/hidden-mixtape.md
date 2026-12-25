@@ -243,6 +243,14 @@ a known pattern.
 4. **Screen.** Toggle, share slider, with/without preview, cost line. Test: the JS layout helper gives the same numbers
    as Python for a shared table of cases (as the parallax pair does); a static test for the labels.
 5. **Test disc.** A generator for the disc below. Test: band radii, file hashes and manifest on a small fake disc size.
+   Done: `scripts/hidden_test_disc.py` writes the bands into a copy of a finished full-size picture ISO. See the plan first:
+   `python scripts/hidden_test_disc.py --preset bdre-25-cmcmag-cn2 --dry-run`, then add
+   `--iso picture.iso --presets-dir <Presets> --out test.iso`. In the container, mount this checkout (the image has no
+   `scripts/`), for example at `/src`, and run `python3 /src/scripts/hidden_test_disc.py`; the presets are in
+   `/data/Documents/HoloStudio3D/Presets`. It leaves `test.hashes.json` and `test.plan.json` beside the ISO, and
+   `INFO/HASHES.TXT` on the disc. A BD-RE gets about 6 GB (the solid and the 50 % band end earlier), a DVD about 1.24 GB.
+   Two differences from the table below: the fixed-step band has 25 µm rings, because 25 % of a 100 µm step is 25 µm, and
+   all files are noise, no MP3s.
 6. **Burn and look** (owner). Then set the default share, the 25 µm limit and the haze number from the result.
 7. **Splitting large files**, only if the test disc's split file reads right everywhere. Pieces of
    `max(2 MB on DVD or 10 MB on BD, size / 90)`. Test: a small ISO reader in the test follows all extents and compares

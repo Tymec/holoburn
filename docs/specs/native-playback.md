@@ -383,6 +383,14 @@ One PR per line. After CD-3, and again after BD-4, burn the test disc before doi
 If tsMuxeR does not build on arm64 in BD-2, offer the Blu-ray part only on amd64.
 libdvdnav is no help here, it only reads DVD-Video.
 
+# Checking a disc as a player opens it
+
+`scripts/play_check.py <image or /dev/sr0>` (standard library only, so it can be copied into the container and run with
+`python3 -I`) opens a disc read-only: a movie disc through libbluray, a DVD through libdvdnav (ffmpeg's `dvdvideo`), a
+data disc with its own ISO 9660 / Joliet reader that hashes every file (`--manifest`). It decodes at the start, middle
+and end, prints pass or fail per check (`--json`) and exits 0 only if all pass. ffmpeg's `bluray:` skips titles under
+3 minutes, so for those libbluray only opens the title and the stream files are decoded on their own.
+
 # The test discs
 
 **CD: one CD-R 80.** Three quiet songs of about 3 minutes, then a bold picture from about 30 mm outwards.
