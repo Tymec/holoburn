@@ -1,6 +1,6 @@
 # Supported drives
 
-A drive has to do two things: burn DVD-R at low speed, and give precise timing when it reads, which [calibration](Calibration.md) depends on. Calibration is the harder part: it needs clean timing.
+A drive has to do two things: burn picture data to DVD-R at low speed, and give precise timing when it reads, which [calibration](Calibration.md) depends on. Calibration is the harder part: it needs clean timing.
 
 ## Verified
 
@@ -23,7 +23,7 @@ Someone got it working, but the report is missing a step.
 That only means nobody has reported it yet. Test it in this order, so you find a problem before you use up more discs:
 
 1. Connect it and open **Drive & Calibrate**. The drive name and the Media ID of a blank should appear.
-2. Run the [calibration wizard](Calibration.md#run-the-wizard). If **Run Timing** and **Run Geometry** finish without errors, the drive is good.
+2. Run the [calibration wizard](Calibration.md#run-the-wizard). If **Run Timing** and **Run Geometry** finish without errors, the drive can calibrate. It does not yet show that the drive can burn a picture: a few drives burn ordinary data well but fail on pictures.
 3. Burn [your first disc](First-Disc.md) with the new preset.
 
 Calibration fails but burning works? You can still use a built-in preset, with a less sharp result. Or calibrate with a second drive, since the preset belongs to the discs.

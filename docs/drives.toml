@@ -42,3 +42,15 @@ hologram = "yes"
 report = 17
 notes = "Calibrated with HoloBurn 1.8.0 on a Steam Deck (SteamOS, rootless Podman, burner on USB); one blank used."
 reported_by = "justinraymondpark"
+
+[[drive]]
+model = "TSSTcorp CDDVDW SE-208DB"
+firmware = "MF00"
+interface = "USB"
+media = "MediaRange DVD-R, inkjet printable (TTH02)"
+status = "broken"
+calibration = "yes"
+hologram = "no"
+report = 26
+notes = "Sold as Samsung SE-208DB. Calibrates and burns ordinary data, but stops with a write error a few MB after picture data starts, also with random data in front of the picture. Tried at 3x, its lowest DVD-R speed. The related SN-208FB is reported to fail on pictures in the same way."
+reported_by = "thelittlebug"
