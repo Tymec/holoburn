@@ -111,7 +111,7 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 ## What you need
 
 - **A Linux machine with Docker**, x86-64 or ARM64, to burn from HoloBurn. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space (a CD image about 0.7 GB).
-- **A disc burner.** Only one is confirmed so far, the Pioneer BDR-UD03. [Others may well work](https://github.com/Tymec/holoburn/wiki/Supported-Drives).
+- **A disc burner.** The Pioneer BDR-UD03 is fully confirmed, two LG drives are reported working, and the Samsung SE-208DB does not work. [See the list](https://github.com/Tymec/holoburn/wiki/Supported-Drives); others may well work.
 - **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported too. CD-R and CD-RW are supported for 2D pictures (2D art, zoetropes and Mixtape). 3D holograms and tilt discs need a DVD or Blu-ray, because the 1.6 µm track of a CD is too coarse for them.
 - **One small bare light**, such as a phone flashlight, and a dark room.
 
