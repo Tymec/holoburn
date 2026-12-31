@@ -252,10 +252,11 @@ def to_preset(summary: dict[str, Any], mid: str = "", today: Optional[str] = Non
     return {
         "name": f"Measured BD-R {mid or when}" + (f" ({batch})" if batch else ""),
         "mediaType": "bdr",
-        "innerRadiusMm": round(r0, 4),
-        "outerRadiusMm": round(outer_radius_mm(r0, pitch, sectors), 4),
+        "innerRadiusMm": round(r0, 7),
+        "outerRadiusMm": round(outer_radius_mm(r0, pitch, sectors), 7),
         "totalSectors": sectors,
-        "trackPitchUm": round(pitch, 5),
+        # The track makes about 100,000 turns: fewer decimals twist the picture by whole turns
+        "trackPitchUm": round(pitch, 8),
         "channelBitLengthNm": bluray.CHANNEL_BIT_LENGTH_NM,
         "shearTrimDeg": 0.0,
         "note": quality_note(summary),
