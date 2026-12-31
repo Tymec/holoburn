@@ -118,6 +118,8 @@ env_get() {
 # env_set KEY VALUE: changes that line of .env and keeps every other line.
 env_set() {
   [ -f .env ] || : >.env
+  # Nothing to change: leave the file exactly as it is, line order included.
+  if grep -q "^$1=" .env && [ "$(env_get "$1")" = "$2" ]; then return 0; fi
   { grep -v "^$1=" .env || true; printf '%s=%s\n' "$1" "$2"; } >.env.new
   cat .env.new >.env
   rm -f .env.new

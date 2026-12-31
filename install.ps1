@@ -86,6 +86,8 @@ services:
 
     # Changes one line of .env and keeps every other line.
     function Write-Setting([string]$key, [string]$value) {
+        # Nothing to change: leave the file exactly as it is, line order included.
+        if ($value -ne '' -and (Read-Setting $key) -ceq $value) { return }
         $lines = @()
         if (Test-Path -LiteralPath '.env') { $lines = @(Get-Content -LiteralPath '.env' | Where-Object { -not $_.StartsWith("$key=") }) }
         Write-File '.env' (($lines + "$key=$value") -join "`n")
