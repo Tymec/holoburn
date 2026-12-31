@@ -431,6 +431,30 @@ With `scripts/play_check.py`, which opens a disc the way player software does (l
 
 libbluray writes "unknown extension 4096.256" for every AVCHD index. That is the block that marks a disc as AVCHD, not a fault.
 
+# Checked in CI with other software (the Mixtape players check)
+
+`.github/workflows/mixtape-players.yml` builds a tiny disc image of every Mixtape kind on each PR that touches this code,
+and reads it with software we did not write (`scripts/mixtape_players.py`). Passed on 2026-12-31.
+
+| Disc | Read with | What it proves | What it cannot prove |
+|---|---|---|---|
+| Data DVD and BD-R, every zone, hidden rings | Linux kernel (ISO 9660), 7z, bsdtar, VLC, ffmpeg | every file is there with the same name and bytes, the playlist plays all songs in order, the video plays to the end | what Windows, macOS or a TV shows. The UDF side of these discs is not read. |
+| Data CD | the same | the same | the same |
+| DVD video | Linux kernel (UDF and ISO 9660), lsdvd, ffmpeg (libdvdnav), VLC | same files, two titles, a chapter per song, songs in order, the video whole | menus, any DVD player or console |
+| Blu-ray movie and AVCHD | Linux kernel (UDF), 7z, bd_info, bd_list_titles, VLC (libbluray), ffmpeg | same files as tsMuxeR made, one title of the right length, the film plays to the end | menus, AVCHD on a real DVD, any player or console. The film is 65 s because libbluray hides shorter titles. |
+| Music CD | cdrdao, libcdio (`cd-info`) | three audio tracks of the right length then data, every sample in the audio files the TOC names, CD-TEXT titles, the picture file matches the image | how a burned disc reads. No software here can play a TOC file as a disc, so no CD player or burn is tested. |
+
+None of this tests real hardware, a PS console or the hologram. The data and movie images carry no real picture, only
+empty sectors where it would be.
+
+One known fault is not ours: VLC with disc menus turned off (`dvdsimple://`, libdvdread) stops about a second before the
+end of the video title. It does the same with a plain dvdauthor disc of the same clip, and VLC's normal DVD mode plays
+it whole. The check reports it as KNOWN and fails if the plain disc ever stops doing it while ours still does.
+
+The CD check also found that the Polish `ł` became `?` in CD-TEXT. It is now written as `l`.
+
+libcdio skips the silence in our TOC file, so it cannot place the tracks. That is why cdrdao checks the lengths.
+
 # Not checked
 
 - Any real player (PS3, Blu-ray, DVD or CD player). Of the four, only the Blu-ray movie was burned to a real disc.
