@@ -242,7 +242,8 @@
 
         <p class="hint hidden" id="setup-nodrive">
           HoloBurn found no disc drive, so there is nothing to set up. Burning needs Linux to see the drive: Docker on
-          Windows or macOS cannot reach it. You can still make disc images there and burn them with another program.
+          Windows or macOS cannot reach it. You can still make disc images there and burn them with another program, or
+          with the burn helper (Settings, Assistants &amp; Worker).
           On Linux, check that the drive is connected and passed to the container, then press Refresh.
         </p>
 
@@ -3991,6 +3992,28 @@
               <ul class="hint" id="rw-setup-notes" style="margin:0;padding-left:1.2em"></ul>
             </div>
           </details>
+        </div>
+
+        <!-- Card 2e: Burn Helper (M6.3) -->
+        <div class="card" id="settings-burn-helper-card">
+          <div class="card-head">
+            <h2><svg class="ico"><use href="#i-flame"/></svg> Burn Helper <span role="button" tabindex="0" class="help-btn" data-help="burn_helper" aria-label="Help: Burn Helper">?</span></h2>
+            <span class="badge" id="bh-status-badge">Not set up</span>
+          </div>
+          <p class="hint">Optional. HoloBurn in Docker cannot reach a disc drive on Windows or macOS. The burn helper is one small file you start on the PC with the drive. The <strong>Burn</strong> button then writes the disc there, with the same questions and Burn PIN. You do not need it to design discs or download ISOs.</p>
+          <ol class="hint" style="margin:0 0 var(--space-3);padding-left:1.4em">
+            <li>Download the file for the PC with the drive.</li>
+            <li>Windows: double-click it, and allow it to make changes. macOS: open Terminal and run <code>sh ~/Downloads/holoburn-burn-helper.command</code></li>
+            <li>Leave its window open while you burn.</li>
+          </ol>
+          <div class="actions">
+            <button type="button" class="btn secondary" data-bh-os="windows"><svg class="ico ico-sm"><use href="#i-download"/></svg> Download for Windows</button>
+            <button type="button" class="btn secondary" data-bh-os="macos"><svg class="ico ico-sm"><use href="#i-download"/></svg> Download for macOS</button>
+            <button type="button" class="btn secondary" id="btn-bh-unpair" hidden>Remove Helper</button>
+          </div>
+          <p class="hint action-status" id="bh-status" aria-live="polite"></p>
+          <p class="hint" id="bh-local-hint" hidden>You opened HoloBurn at an address that only works on this computer, so the file works only here. For a drive on another PC, open HoloBurn at its network address first.</p>
+          <p class="hint">The file holds a private key for this HoloBurn: do not share it. It needs Python 3.9 or newer, and says so if the PC does not have it.</p>
         </div>
 
         </div>

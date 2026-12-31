@@ -54,7 +54,7 @@ Open `http://localhost:8765`. Press Ctrl+C in the terminal to stop it before you
 
 ## Windows: design in HoloBurn, burn with another program
 
-The container can't reach a disc drive on Windows or macOS. HoloBurn builds the disc image and you burn it elsewhere. That also means calibration and the **Burn** button in HoloBurn don't work on Windows. You use a built-in preset instead.
+The container can't reach a disc drive on Windows or macOS. HoloBurn builds the disc image and you burn it elsewhere. That also means calibration and the **Burn** button in HoloBurn don't work on Windows. You use a built-in preset instead. (The optional [burn helper](Burn-Helper.md) makes the **Burn** button work, but it is new and not tried on a real drive yet.)
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). It needs WSL2 and virtualization turned on in the BIOS. Docker's installer sets up WSL2 for you. Restart if it asks.
 2. Start Docker Desktop and wait until it says it is running. Do this before step 3, every time you restart your PC. If a command says `Cannot connect to the Docker daemon` or `error during connect`, Docker Desktop is not running yet.

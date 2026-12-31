@@ -188,6 +188,7 @@ Every DVD HoloBurn makes carries a tiny ID at the outer rim, about 0.16 mm wide 
 - [AI assistants](https://github.com/Tymec/holoburn/wiki/AI-Assistants): let Claude Code, Codex, Cursor and others design discs over MCP. You approve every real burn.
 - [Command line](https://github.com/Tymec/holoburn/wiki/Command-Line): the `holoburn` command for scripts and terminals.
 - [Render worker](https://github.com/Tymec/holoburn/wiki/Render-Worker): build disc images, model views and depth maps on a faster PC.
+- [Burn helper](https://github.com/Tymec/holoburn/wiki/Burn-Helper): make the **Burn** button use the drive of a Windows PC or a Mac. New, and not tried on a real drive yet.
 
 ## Help wanted: test your drive and discs
 

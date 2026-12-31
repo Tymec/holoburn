@@ -30,7 +30,7 @@ NAV = [
     ("Make a disc", ["Making-a-Disc", "3D-Hologram", "Vertical-Parallax", "Tilt", "2D-Art", "Zoetrope", "Mixtape"]),
     ("Prepare your files", ["Asset-Library", "3D-Models", "Gaussian-Splats", "Photos-and-Depth", "Shaders"]),
     ("Discs and drives", ["Discs", "Tested-Discs", "Supported-Drives", "Blu-ray", "Batches", "Disc-ID"]),
-    ("Run HoloBurn", ["Projects", "Settings", "Security", "Backup-and-Upgrade", "Render-Worker"]),
+    ("Run HoloBurn", ["Projects", "Settings", "Security", "Backup-and-Upgrade", "Render-Worker", "Burn-Helper"]),
     ("Automate it", ["AI-Assistants", "Command-Line", "REST-API"]),
     ("Background", ["How-It-Works", "FAQ", "Glossary"]),
 ]
@@ -65,6 +65,7 @@ DESCRIPTIONS = {
     "Settings": "What the HoloBurn settings do, which defaults to change first, and the environment variables for the container.",
     "Security": "Protect HoloBurn with a site password and a Burn PIN, what they don't stop, how to reset them, and safe access from outside.",
     "Render-Worker": "Build HoloBurn disc images on a faster PC with a small Docker container, instead of on your server.",
+    "Burn-Helper": "Burn from HoloBurn with the disc drive of a Windows PC or a Mac: set up the optional burn helper, and what is untested.",
     "AI-Assistants": "Connect Claude Code, Codex, Cursor, VS Code and other MCP clients to HoloBurn, with keys, permissions and burn approval.",
     "Command-Line": "Use HoloBurn from a terminal: import models, build and download disc images, and ask for burns with the holoburn command.",
     "REST-API": "Use HoloBurn from scripts: get a key, import a model, build a disc image and ask for a burn with curl.",

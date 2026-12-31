@@ -158,7 +158,12 @@ def test_a_burn_from_the_page_ends_on_the_helpers_disc(client, pc, kind):
     copy = client.tmp / "copy.iso"
     copy.write_bytes(want)
     assert p.burner.check(iso=copy, speed=4) == []
-    assert good(client) == before + 1
+    batch = next(b for b in ok(client.get("/api/batches"))["batches"] if any(e.get("job_id") == job["id"] for e in b.get("history") or []))
+    entry = next(e for e in batch["history"] if e.get("job_id") == job["id"])
+    assert entry["outcome"] == "good"
+    # The batch is for DVDs: a BD-R is in its log but uses up none of its blanks, as with a local burn
+    assert bool(entry.get("uncounted")) == (kind == "bd-r")
+    assert good(client) == before + (kind != "bd-r")
     assert not list((client.tmp / "pc" / "tmp").iterdir())  # the copy on the PC is removed
     again = burn(client, item)
     assert again.status_code == 409 and "not blank" in again.text

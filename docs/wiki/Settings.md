@@ -61,6 +61,7 @@ Out of room? Press **Clean ISOs** on the **ISOs & Burn** tab ([how it works](Bur
 
 - Keys for [AI assistants](AI-Assistants.md) and [scripts](REST-API.md), and the log of what they did.
 - The [render worker](Render-Worker.md).
+- The [burn helper](Burn-Helper.md) for a disc drive on a Windows PC or a Mac.
 
 ## Security
 

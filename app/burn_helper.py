@@ -36,7 +36,7 @@ CLIENT_FILE = Path(__file__).resolve().parent / "burn_helper_client" / "holoburn
 AGENT_PREFIX = "/api/burn-helper/agent/"
 HEADER, SIGN_HEADER = "x-holoburn-helper", "X-HoloBurn-Sign"
 
-POLL_S = 20.0  # how long a request for work is held open
+POLL_S = 5.0  # how long a request for work is held open. HoloBurn waits for it when it stops, and docker stop allows 10 s
 ONLINE_S = 45.0  # a helper that asked for work this recently is there
 PICKUP_S = 60.0  # a burn the helper does not fetch in this time is given up, nothing written
 SILENT_S = 180.0  # a burn without a sign of life for this long has failed

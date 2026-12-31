@@ -6,7 +6,7 @@ No. You need an ordinary DVD burner, but not every model gives timing that is cl
 
 ### Does it run on Windows or macOS?
 
-Yes, for designing. The container can't reach a disc drive there, so you [build the disc image](Getting-Started.md#windows-design-in-holoburn-burn-with-another-program) and [burn it with another program](Burning-and-Viewing.md#burn-on-another-computer). To burn and calibrate from HoloBurn, run it on Linux. You can use the web page from any computer.
+Yes, for designing. The container can't reach a disc drive there, so you [build the disc image](Getting-Started.md#windows-design-in-holoburn-burn-with-another-program) and [burn it with another program](Burning-and-Viewing.md#burn-on-another-computer). The optional [burn helper](Burn-Helper.md) lets the **Burn** button use the drive of a Windows PC or a Mac, but it is new and not tried on a real drive yet. To calibrate, run HoloBurn on Linux. You can use the web page from any computer.
 
 ### Can it damage my drive or my player?
 
