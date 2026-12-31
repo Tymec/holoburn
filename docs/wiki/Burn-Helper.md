@@ -45,9 +45,10 @@ A BD-R for HoloBurn must be written without spare areas, or the picture moves. A
 
 ## Is it safe?
 
-- The helper calls HoloBurn. It opens no port, so nothing on your network can send it a burn.
+- The helper calls HoloBurn. It opens no port, so nothing on your network can connect to it.
 - The file you download holds a private key for your HoloBurn. Every message is signed with it, both ways. Don't share the file.
 - The key does not hide the data: with a plain `http://` address, someone on your network could see the image being copied.
+- The download contains the key. With a plain `http://` address, someone who captures that download, and can also change the traffic on your network, could pretend to be your HoloBurn and start a burn without the Burn PIN. Download the file over `https://`, on the HoloBurn server itself, or on a network you trust. If it may have been captured, download a new file there: the old key stops working.
 - Only one helper works at a time. Downloading a new file switches the old one off, and **Remove Helper** in Settings does too.
 - If the HoloBurn server has a drive of its own, that one is used and not the helper's.
 
@@ -55,6 +56,7 @@ A BD-R for HoloBurn must be written without spare areas, or the picture moves. A
 
 - **The card says Offline.** The helper is not running, or it can't reach HoloBurn. Its window says which address it tries. If that address is wrong, open HoloBurn at the right one and download the file again.
 - **No disc drive was found.** Connect the drive. The helper keeps looking.
+- **This Mac has more than one disc burner.** Disconnect all but one. Apple's tools can't promise that the disc is written in the drive that was checked.
 - **Another program is using the drive.** Close Explorer or Finder windows that show the disc, and other burning programs.
 - **You use `https` with a certificate you made yourself.** The helper refuses it. Use the `http` address in your own network.
 - **The window closed or the computer stopped during a burn.** The disc is most likely ruined. HoloBurn marks the burn as failed after about three minutes.

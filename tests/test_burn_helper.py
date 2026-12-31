@@ -139,6 +139,10 @@ def good(client):
     return next(x for x in b["batches"] if x["id"] == b["active"])["burned_good"] if "active" in b else b["batches"][0]["burned_good"]
 
 
+def voids(client):
+    return sum(b.get("void_discs") or 0 for b in ok(client.get("/api/batches"))["batches"])
+
+
 # ───────────────────────── a whole burn ─────────────────────────
 
 
@@ -189,6 +193,7 @@ def test_what_the_helper_cannot_do_is_refused_before_a_job_starts(client, pc):
 def test_a_cancel_before_the_go_leaves_the_blank_alone(client, pc, monkeypatch):
     p = pc()
     before = good(client)
+    voided = voids(client)
     held = threading.Event()
     real = hh.fetch_image
 
@@ -209,6 +214,61 @@ def test_a_cancel_before_the_go_leaves_the_blank_alone(client, pc, monkeypatch):
     p.thread.join(20)
     assert not {0x2A, 0x53, 0xAA} & set(p.burner.ops())
     assert good(client) == before
+    assert voids(client) == voided
+    assert not [e for b in ok(client.get("/api/batches"))["batches"] for e in b.get("history") or [] if e.get("job_id") == job]
+
+
+def test_a_burn_that_fails_after_the_go_is_logged_as_void(client, pc, monkeypatch):
+    pc()
+    voided = voids(client)
+
+    def broken(*args):
+        raise hh.HelperError("the drive stopped")
+
+    monkeypatch.setattr(hh.Mmc, "_write_all", broken)
+    item, _ = output(client)
+    done = finished(client, ok(burn(client, item))["id"])
+    assert done["status"] == "failed" and voids(client) == voided + 1
+
+
+@pytest.mark.parametrize("change", ["letter", "own drive"])
+def test_a_drive_that_changes_during_the_disc_check_refuses_the_burn(client, pc, monkeypatch, change):
+    p = pc()
+    item, _ = output(client)
+    real = client.srv._probe_drive_snapshot
+
+    async def probe():
+        snap = await real()
+        p.stop = True  # or the helper's next poll puts its own letter back
+        p.thread.join(20)
+        if change == "letter":
+            client.bh.LINK.device = "F:"
+        else:
+            (client.tmp / "no-drive").write_text("")  # the server's own drive is plugged in, never probed
+        return snap
+
+    monkeypatch.setattr(client.srv, "_probe_drive_snapshot", probe)
+    r = burn(client, item)
+    assert r.status_code == 409 and "drive changed" in r.text, r.text
+    assert not {0x2A, 0x53, 0xAA} & set(p.burner.ops())
+
+
+def test_a_helper_whose_drive_changed_after_the_check_writes_nothing(client, pc):
+    p = pc()
+    voided = voids(client)
+    item, _ = output(client)
+    real = p.helper.burn
+
+    def moved(command, args):
+        assert args["device"] == "E:"
+        p.helper.find().device = "F:"
+        return real(command, args)
+
+    p.helper.burn = moved
+    done = finished(client, ok(burn(client, item))["id"])
+    assert done["status"] == "failed" and any("is now F:" in x for x in done["logs"]), done["logs"]
+    assert not {0x2A, 0x53, 0xAA} & set(p.burner.ops())
+    assert voids(client) == voided
 
 
 def test_a_helper_that_goes_away_fails_the_burn(client, pc, monkeypatch):

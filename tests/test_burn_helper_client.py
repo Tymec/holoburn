@@ -284,7 +284,7 @@ def test_a_mac_without_growisofs_refuses_a_bdr_before_the_copy(monkeypatch, tmp_
             return {}
 
     helper = hh.Helper(FakeServer(), lambda: drive, str(tmp_path))
-    assert helper.burn("1", {"media": "bdr", "speed": 4, "size": 4096}) == 1
+    assert helper.burn("1", {"media": "bdr", "speed": 4, "size": 4096, "device": "disc drive"}) == 1
     assert "MacPorts" in str(sent) and "Nothing was written" in str(sent)
 
 
@@ -298,6 +298,7 @@ def test_hdiutil_output_becomes_a_tidy_log(monkeypatch, tmp_path):
     monkeypatch.setattr(drive, "info", lambda: {})
     monkeypatch.setattr(hh, "check_disc", lambda *_a: None)
     monkeypatch.setattr(hh, "mac_burn_command", lambda *_a: [str(tool)])
+    monkeypatch.setattr(hh, "run_tool", lambda *_a, **_k: (0, DRUTIL_LIST))
     log = []
     drive.burn(str(iso), "dvd", 4, log.append, lambda: False, lambda: None)
     assert log[1:] == ["Writing track", "102400/204800 ( 50.0%)", "Closing track", "204800/204800 (100.0%)"]
@@ -315,6 +316,70 @@ def test_a_new_python_on_a_mac_uses_the_certificates_of_macos(monkeypatch, tmp_p
     monkeypatch.setattr(hh.ssl, "get_default_verify_paths", lambda: known._replace(cafile="/some/list.pem"))
     hh.trusted_roots(str(apple))
     assert asked == [str(apple), None]
+
+
+DRUTIL_LIST = """   Vendor   Product           Rev   Bus       SupportLevel
+1  MATSHITA DVD-R   UJ-85J    FM0S  ATAPI     Apple Shipping
+"""
+DRUTIL_LIST_TWO = DRUTIL_LIST + "2  HL-DT-ST DVDRAM GP65NB60   RF01  USB       Unsupported\n"
+
+
+@pytest.mark.parametrize("listed", [(0, DRUTIL_LIST_TWO), (1, "drutil failed")])
+def test_a_mac_burns_only_with_one_burner_it_can_be_sure_of(monkeypatch, tmp_path, listed):
+    assert (hh.count_burners(DRUTIL_LIST), hh.count_burners(DRUTIL_LIST_TWO)) == (1, 2)
+    iso = tmp_path / "x.iso"
+    iso.write_bytes(bytes(2048 * 100))
+    drive = hh.MacDrive()
+    monkeypatch.setattr(drive, "info", lambda: {})
+    monkeypatch.setattr(hh, "check_disc", lambda *_a: None)
+    monkeypatch.setattr(hh, "run_tool", lambda cmd, *_a, **_k: listed if cmd == ["drutil", "list"] else pytest.fail(str(cmd)))
+    monkeypatch.setattr(hh.subprocess, "Popen", lambda *_a, **_k: pytest.fail("a burn tool was started"))
+    with pytest.raises(hh.Refused, match="Nothing was written"):
+        drive.check_tools({}, "dvd")
+    with pytest.raises(hh.Refused, match="Nothing was written"):
+        drive.burn(str(iso), "dvd", 4, lambda _l: None, lambda: False, lambda: pytest.fail("go"))
+
+
+@pytest.mark.parametrize("devices, copied", [(["F:"], False), (["E:", "F:"], True), (["E:", None], True)])
+def test_a_drive_that_is_not_the_checked_one_is_not_burned(monkeypatch, tmp_path, devices, copied):
+    class Fake:
+        def __init__(self, device):
+            self.device = device
+
+        def info(self):
+            return {}
+
+        def check_tools(self, info, media):
+            pass
+
+        def burn(self, *_a):
+            pytest.fail(f"burned on {self.device}")
+
+    seen = list(devices)
+
+    def find():
+        device = seen.pop(0) if len(seen) > 1 else seen[0]
+        return Fake(device) if device else None
+
+    fetched, sent = [], []
+
+    def fetch(*_a):
+        fetched.append(True)
+        path = tmp_path / "copy.iso"
+        path.write_bytes(b"x")
+        return str(path)
+
+    class FakeServer:
+        def call(self, name, message, timeout=30.0):
+            sent.append(message)
+            return {}
+
+    monkeypatch.setattr(hh, "check_disc", lambda *_a: None)
+    monkeypatch.setattr(hh, "fetch_image", fetch)
+    helper = hh.Helper(FakeServer(), find, str(tmp_path))
+    assert helper.burn("1", {"media": "dvd", "speed": 4, "size": 4096, "device": "E:"}) == 1
+    assert bool(fetched) == copied and "Nothing was written" in str(sent)
+    assert not (tmp_path / "copy.iso").exists()
 
 
 def test_the_mac_burn_commands():

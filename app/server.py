@@ -1823,8 +1823,10 @@ def _drive_rejected_media(job: "Job") -> bool:
 
 def _burn_used_disc(job: "Job") -> bool:
     """False when an ended burn left the blank untouched: the drive refused it before it wrote anything, or the job was
-    cancelled or failed before the burn program was started."""
-    return not _drive_rejected_media(job) and (job.status == "done" or job._spawned)
+    cancelled or failed before the burn program was started. A burn helper's job starts with a copy of the image: its
+    disc is used only once the helper was told to start the laser."""
+    started = job.meta.get("helper_go") if job.meta.get("engine") == "helper" else job._spawned
+    return not _drive_rejected_media(job) and bool(job.status == "done" or started)
 
 
 def _blank_media_id(snap: dict[str, Any]) -> str:
@@ -2078,10 +2080,12 @@ def _log_interrupted_burns() -> None:
                 continue
             if end:
                 job._spawned = job._unlogged = True
+                job.meta["helper_go"] = True  # only a burn that used its disc gets an ended file (_mark_burn_ended)
                 _record_burn_in_batch(job)
                 print(f"[startup] burn {job.id} had ended ({end}) but was not in the batch log: it is logged now", flush=True)
             elif rec.get("writing"):
                 job._spawned = True
+                job.meta["helper_go"] = True
                 _record_burn_in_batch(job)
                 print(f"[startup] burn {job.id} was cut off by a stop: its disc is logged as void", flush=True)
             path.unlink(missing_ok=True)
@@ -2838,6 +2842,8 @@ async def _run_job_steps(job: Job) -> None:
                 job.status = "failed"
         finally:
             burner_running = job._proc is not None and job._proc.returncode is None
+            if isinstance(job._proc, burn_helper.RemoteBurn):
+                job.meta["helper_go"] = job._proc.go  # else the blank is untouched (_burn_used_disc)
             job._proc = None
             if job._serial_iso is not None:
                 try:
@@ -8591,6 +8597,7 @@ async def burn_iso(
     iso_path = _resolve_iso(item_id)
     _refuse_if_iso_written(iso_path)  # checked again right before start_job, after the awaits below
     _require_drive()
+    checked_drive = (_drive(), _drive_identity())  # the burn goes to the drive that is probed below, or to none
 
     out_meta: dict[str, Any] = {}
     out_meta_file = iso_path.parent / "meta.json"
@@ -8710,6 +8717,8 @@ async def burn_iso(
             detail=AUDIO_CD_NEEDS_BLANK if probed_cd else "Could not see a blank CD in the drive. " + AUDIO_CD_NEEDS_BLANK,
         )
     _require_drive()  # the check above may have found that the drive stopped answering
+    if (_drive(), _drive_identity()) != checked_drive:  # plugged in, unplugged or replaced during the check
+        raise HTTPException(status_code=409, detail="The disc drive changed while the disc was checked. Nothing was burned. Try again.")
     remote = burn_helper.is_remote(_drive())
     if remote and (audio or dummy):
         raise HTTPException(status_code=409, detail="The burn helper cannot burn an audio CD: that needs a drive on the HoloBurn server.")

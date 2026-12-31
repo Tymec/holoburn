@@ -666,6 +666,11 @@ def parse_drutil(text: str) -> Dict[str, Any]:
     return out
 
 
+def count_burners(text: str) -> int:
+    """The drives in `drutil list`: one numbered line each, under the column titles."""
+    return len(re.findall(r"^\s*\d+\s+\S", text, re.MULTILINE))
+
+
 def growisofs_path() -> str:
     for p in (shutil.which("growisofs"), "/opt/homebrew/bin/growisofs", "/usr/local/bin/growisofs", "/opt/local/bin/growisofs"):
         if p and os.path.exists(p):
@@ -691,6 +696,17 @@ class MacDrive:
 
     def check_tools(self, info: Dict[str, Any], media: str) -> None:
         mac_burn_command(info, "", media, 1, growisofs_path())
+        self.one_burner()
+
+    def one_burner(self) -> None:
+        """`drutil status` and `hdiutil burn` each pick a drive by themselves, and they name drives in different ways
+        (drutil: number, bus or vendor; hdiutil -device: an OpenFirmware path): with two, the checked one may not be burned."""
+        code, text = run_tool(["drutil", "list"])
+        if code:
+            raise Refused(f"Cannot start writing: drutil could not list the disc drives: {text.strip()[:300]} Nothing was written.")
+        if count_burners(text) > 1:
+            raise Refused("Cannot start writing: this Mac has more than one disc burner, and the helper cannot make sure the disc "
+                          "is written in the one it checked. Disconnect the others, then burn again. Nothing was written.")
 
     def info(self) -> Dict[str, Any]:
         code, text = run_tool(["drutil", "status"])
@@ -739,6 +755,7 @@ class MacDrive:
         sectors = os.path.getsize(path) // SECTOR
         check_disc(info, media, sectors)
         cmd = mac_burn_command(info, path, media, speed, growisofs_path())
+        self.one_burner()  # again: a second one may have been connected during the copy
         go()
         emit(f"Starting write at speed {speed}x with {os.path.basename(cmd[0])}")
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -1069,6 +1086,16 @@ class Helper:
             return {"hex": self.drive.read(lba, count).hex()}
         raise HelperError(f"this burn helper does not know '{kind}': download it again")
 
+    def checked_drive(self, args: Dict[str, Any]) -> Any:
+        """The drive of this computer, if it is the one HoloBurn checked the disc in."""
+        self.look()
+        if self.drive is None:
+            raise Refused("Cannot open drive: no disc drive was found on this computer. Nothing was written.")
+        if self.drive.device != args.get("device"):
+            raise Refused(f"Cannot start writing: the disc was checked in drive {args.get('device')}, but the drive here is now "
+                          f"{self.drive.device}. Press Burn again. Nothing was written.")
+        return self.drive
+
     def burn(self, command: str, args: Dict[str, Any]) -> int:
         reporter = Reporter(self.server, command)
         reporter.thread.start()
@@ -1078,15 +1105,13 @@ class Helper:
             media, speed, size = str(args["media"]), int(args["speed"]), int(args["size"])
             if media not in ONE_X or not 1 <= speed <= 52 or size <= 0 or size % SECTOR:
                 raise Refused("Cannot start writing: the image is not a whole number of sectors, or its kind is unknown.")
-            if self.drive is None:
-                self.look()
-            if self.drive is None:
-                raise Refused("Cannot open drive: no disc drive was found on this computer. Nothing was written.")
-            info = self.drive.info()  # all checks run before the long copy; burn() asks once more
+            drive = self.checked_drive(args)
+            info = drive.info()  # all checks run before the long copy; burn() asks once more
             check_disc(info, media, size // SECTOR)
-            self.drive.check_tools(info, media)
+            drive.check_tools(info, media)
             path = fetch_image(self.server, command, size, self.folder, reporter)
-            self.drive.burn(path, media, speed, reporter.emit, lambda: reporter.cancel, reporter.go)
+            drive = self.checked_drive(args)  # the copy takes minutes: the drive may have changed
+            drive.burn(path, media, speed, reporter.emit, lambda: reporter.cancel, reporter.go)
             reporter.emit("The disc is finished.")
             code = 0
         except Cancelled:

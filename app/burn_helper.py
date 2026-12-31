@@ -273,6 +273,7 @@ class Link:
         if not self.online() or self.burn is not None or BACKEND.device != meta.get("helper_drive"):
             raise RuntimeError("Cannot start writing: the burn helper or its drive changed since the disc was checked. Nothing was written")
         self.burn = RemoteBurn(self, Path(meta["iso_path"]), str(meta["media_type"]), int(meta["speed"]))
+        self.burn.command.args["device"] = self.device  # the helper burns on this drive or not at all
         self.push(self.burn.command)
         return self.burn
 
