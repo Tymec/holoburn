@@ -162,7 +162,7 @@ File rings are full circles, so they take the same share at every angle.
 | Linux stops at more than 100 extents of one file ([source][isofs]) | reported (read in source) |
 | Windows' CDFS sample driver handles multi-extent files, no small limit seen ([source][cdfs]) | reported (source, partly read) |
 | Old macOS ignores the multi-extent flag (xnu-1228 [source][xnu]; [libisofs notes][cookbook] name 10.4.8) | reported |
-| Today's macOS | **unknown** |
+| macOS 15 shows only the last extent of a multi-extent file, so the file is cut short; Windows reads it in full | measured |
 | FreeBSD showed a 5 GB two-extent file as 1 GB in 2018 ([report][bsd]) | reported |
 | 7-Zip 26.06 read a file in 40 ISO extents, hash correct | measured |
 | 7-Zip read a file in 230 UDF 1.02 extents, hash correct (it also printed "Headers Error", cause not found) | measured |

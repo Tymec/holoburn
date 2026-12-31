@@ -1345,6 +1345,8 @@ def compute_mixtape_layout(
         "disc_id_lba_range": [total_sectors - id_sectors, total_sectors - 1] if id_sectors else None,
         **({"tail_sectors": tail_sectors} if dvd else {}),
         **({"renamed": renamed} if renamed else {}),  # names of a folder tree that the disc cannot keep
+        # Not for a DVD player disc: macOS reads its UDF file system.
+        **({"large_file_warning": large} if not dvd and (large := large_file_warning(files)) else {}),
         "data_band_mm": [round(data_r0, 2), round(data_r1, 2)],
         "holo_band_mm": [round(holo_r0, 2), round(holo_r1, 2)],
         "data_width_mm": round(data_width_mm, 2),
@@ -1546,6 +1548,18 @@ def _file_extent_chunks(size: int) -> list[int]:
         chunks.append(c)
         rem -= c
     return chunks
+
+
+def large_file_warning(files: list[dict[str, Any]]) -> str:
+    """What to tell the owner about data disc files too large for one extent ("" without any). They are written as
+    several (ISO 9660 multi-extent), and macOS 15 shows only the last one, so the file looks cut short there."""
+    names = [str(f.get("name") or "") for f in files if int(f.get("size_bytes") or 0) > MAX_SINGLE_EXTENT_BYTES]
+    if not names:
+        return ""
+    one = len(names) == 1
+    shown = ", ".join(f"'{n}'" for n in names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+    return (f"macOS will only read part of {'a file' if one else 'files'} of 4 GiB or more "
+            f"(Windows reads {'it' if one else 'them'} fully): {shown}.")
 
 
 def _new_dir(name: str, path: str, iso_name: str, parent: Optional[dict[str, Any]]) -> dict[str, Any]:
@@ -2143,6 +2157,8 @@ def splice_mixtape_into_iso(
             f"[warning] {len(renamed)} name(s) of the folder tree had to change, so a program looking for them may fail: "
             + ", ".join(f"'{r['from']}' -> '{r['to']}'" for r in renamed[:5]) + (" ..." if len(renamed) > 5 else "")
         )
+    if build_plan is None and (large := large_file_warning([{"name": pf.joliet_display, "size_bytes": pf.size} for pf in plan["placed_files"]])):
+        emit(f"[warning] {large}")
     total_data_bytes = sum(pf.size for pf in plan["placed_files"])
     emit(
         f"[mixtape] Splicing {len(plan['placed_files'])} file(s) ({total_data_bytes / (1024 * 1024):.2f} MiB) "

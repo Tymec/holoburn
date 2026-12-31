@@ -213,5 +213,6 @@ On a CD the same ring holds much less, because the whole disc is about 700 MB. I
 
 ## Limits
 
+- On a data disc, macOS only reads part of a file of 4 GiB or more (Windows reads it fully). HoloBurn warns you before you build or burn such a disc.
 - With several copies (**Copies Around Disc**), all copies are made to fit the same way, because they all reach equally far out.
 - When no player is chosen, it is a data disc. A computer plays the files, but an old CD or DVD player won't treat it as an audio CD or a DVD film.
