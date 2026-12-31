@@ -298,7 +298,8 @@ def load_bdr_preset_geometry(preset_id: str, presets_dir: Optional[Path] = None)
                 if data.get(src) is not None:
                     base[dst] = float(data[src])
             # DiscImageStudio / holodisc presets are inner radius, outer radius and sector count (and an optional cubic
-            # pitch profile): the pitch is solved from them. Only a stated trackPitchUm keeps the r0 + pitch model.
+            # pitch profile): the pitch is solved from them. A stated trackPitchUm is used only with pitchFromRadii: false,
+            # because the default preset this starts from already solves the pitch from the radii.
             if data.get("pitchFromRadii") is not None:
                 base["pitch_from_radii"] = bool(data["pitchFromRadii"])
             elif data.get("trackPitchUm") is None and data.get("outerRadiusMm") is not None:

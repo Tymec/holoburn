@@ -152,6 +152,15 @@ def test_preset_keeps_the_fitted_spiral(tmp_path):
     assert abs(turns(p["innerRadiusMm"], p["trackPitchUm"]) - turns(r0, pitch)) < 0.01
 
 
+def test_a_burn_loads_the_fitted_pitch(tmp_path):
+    """A build solves the pitch from the two radii, so those must carry enough decimals."""
+    summary = load(GOOD)
+    _, pitch = (float(x) for x in bc._geometry(summary["fit"]))
+    bc.save_preset(bc.to_preset(summary, today="20261217"), tmp_path, "p")
+    g = bluray.load_bdr_preset_geometry("p", tmp_path)
+    assert g["pitch_from_radii"] and g["track_pitch_um"] == pytest.approx(pitch, abs=5e-8)
+
+
 # ───────────────────────── zone (constant linear speed) fits: the owner's own disc, 2026-12-17 ─────────────────────────
 
 ZONES_2X = "geo-sr0-20261217-150053"
