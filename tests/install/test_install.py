@@ -3,6 +3,7 @@
     python -m pytest --confcutdir=tests/install tests/install
 """
 
+import http.server
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -21,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SH, PS1 = ROOT / "install.sh", ROOT / "install.ps1"
 TOOLS = ("sh", "cat", "uname", "sed", "grep", "tail", "tr", "rm", "mkdir", "head", "awk", "readlink", "hostname",
-         "curl", "sleep", "env", "ipconfig")
+         "curl", "sleep", "env", "ipconfig")  # wget: see the proxy test
 POWERSHELLS = [found for p in ("pwsh", "powershell") if (found := shutil.which(p))]  # full paths: the tests change PATH
 posix = pytest.mark.skipif(os.name == "nt", reason="install.sh is for Linux and macOS")
 LINUX = sys.platform == "linux"  # only there install.sh offers a disc drive
@@ -55,7 +57,8 @@ class Box:
         self.port = free_port()
 
     def env(self, **extra) -> dict:
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HOLOBURN_", "FAKE_")) and k != "TZ"}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HOLOBURN_", "FAKE_")) and k != "TZ"
+               and not k.lower().endswith("_proxy")}
         if os.name == "nt":
             path = [str(self.bin), os.environ["PATH"]]
         else:
@@ -182,7 +185,7 @@ def test_yes_installs_with_the_defaults(box):
     assert settings(folder) == {"HOLOBURN_PUBLISH": f"127.0.0.1:{box.port}", "HOLOBURN_TZ": "Europe/Warsaw"}
     assert not (folder / "docker-compose.override.yaml").exists()
     assert f"HoloBurn is running: http://localhost:{box.port}" in done.stdout
-    assert "compose pull" in box.calls() and "compose up -d" in box.calls()
+    assert "compose pull holoburn" in box.calls() and "compose up -d holoburn" in box.calls()
 
 
 @posix
@@ -355,6 +358,115 @@ def test_half_a_download_runs_nothing(box):
     assert not box.calls() and not (box.home / "holoburn").exists()
 
 
+def old_install(box, name="docker-compose.nodrive.yaml") -> Path:
+    """A folder as the 1.8.0 guide made it: only the no-drive file, started with -f."""
+    folder = box.home / "holoburn"
+    folder.mkdir()
+    shutil.copy(ROOT / name, folder / name)
+    return folder
+
+
+@posix
+@pytest.mark.parametrize("container", [True, False])
+def test_the_no_drive_file_alone_is_updated(box, container):
+    folder = old_install(box)
+    env = {}
+    if container:
+        env = {"FAKE_EXISTING": folder, "FAKE_FILES": folder / "docker-compose.nodrive.yaml"}
+    with socket.socket() as other:  # HoloBurn itself holds the default port
+        other.bind(("127.0.0.1", 0))
+        done = box.run("--yes", HOLOBURN_WAIT=1, FAKE_NO_APP=1, **env)
+    assert "compose -f " + str(folder.resolve() / "docker-compose.nodrive.yaml") + " up -d holoburn" in box.calls()
+    assert "taken" not in done.stderr and not (folder / "docker-compose.yaml").exists()
+
+
+@posix
+def test_the_files_of_the_running_container_are_used(box):
+    folder = box.home / "holoburn"
+    folder.mkdir()
+    for name in ("docker-compose.yaml", "docker-compose.nodrive.yaml", "docker-compose.drive.yaml"):
+        shutil.copy(ROOT / name, folder / name)
+    files = [folder / "docker-compose.nodrive.yaml", folder / "docker-compose.drive.yaml"]
+    done = box.run("--yes", FAKE_EXISTING=folder, FAKE_FILES=",".join(map(str, files)), FAKE_NO_APP=1, HOLOBURN_WAIT=1)
+    flags = " ".join(f"-f {f.parent.resolve() / f.name}" for f in files)
+    assert f"compose {flags} pull holoburn" in box.calls() and f"compose {flags} up -d holoburn" in box.calls(), done.stderr
+
+
+@posix
+@pytest.mark.parametrize("value", ["127.0.0.2:{}", '"127.0.0.1:{}"', "[::1]:{}", "'{}'"])
+def test_an_update_leaves_the_published_address_alone(box, value):
+    if value.startswith("127.0.0.2") and not LINUX:
+        pytest.skip("127.0.0.2 is on Linux only")
+    folder = box.home / "holoburn"
+    assert box.run("--yes", "--port", str(box.port)).returncode == 0
+    box.stop_app()
+    kept = f"HOLOBURN_PUBLISH={value.format(box.port)}"
+    file = folder / ("." + "env")
+    file.write_text(re.sub(r"HOLOBURN_PUBLISH=.*", lambda _: kept, file.read_text()))
+    before = file.read_text()
+    done = box.run("--yes")
+    assert done.returncode == 0, done.stderr
+    assert file.read_text() == before
+
+
+@posix
+def test_a_new_port_keeps_the_address(box):
+    if not LINUX:
+        pytest.skip("127.0.0.2 is on Linux only")
+    assert box.run("--yes", "--port", str(box.port)).returncode == 0
+    box.stop_app()
+    folder = box.home / "holoburn"
+    file = folder / ("." + "env")
+    file.write_text(file.read_text().replace("127.0.0.1:", "127.0.0.2:"))
+    new = free_port()
+    done = box.run("--yes", "--port", str(new))
+    assert done.returncode == 0, done.stderr
+    assert settings(folder)["HOLOBURN_PUBLISH"] == f"127.0.0.2:{new}"
+    assert f"http://127.0.0.2:{new}" in done.stdout
+
+
+@posix
+def test_a_stack_without_a_holoburn_service_stops(box):
+    folder = box.home / "holoburn"
+    folder.mkdir()
+    (folder / "docker-compose.yaml").write_text("# mine\n")
+    done = box.run("--yes", FAKE_SERVICES="web db")
+    assert done.returncode == 1 and "no service named holoburn" in done.stderr
+    assert not [c for c in box.calls() if " pull" in c or " up " in c]
+
+
+@posix
+def test_an_image_named_holoburn_is_not_a_container(box):
+    done = box.run("--yes", "--port", str(box.port), FAKE_IMAGE=1)
+    assert done.returncode == 0, done.stderr
+
+
+class Proxy(http.server.BaseHTTPRequestHandler):
+    """Answers every request, so a port that is asked for through it looks taken."""
+
+    def do_GET(self):
+        self.send_response(502)
+        self.end_headers()
+
+    def log_message(self, *args):
+        pass
+
+
+@posix
+@pytest.mark.parametrize("tool", ["curl", "wget"])
+def test_a_proxy_is_not_used_for_this_machine(box, tool):
+    if tool == "wget":
+        if not shutil.which("wget"):
+            pytest.skip("no wget")
+        (box.tools / "curl").unlink(missing_ok=True)
+        (box.tools / "wget").symlink_to(shutil.which("wget"))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy) as proxy:
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        done = box.run("--yes", "--port", str(box.port), http_proxy=f"http://127.0.0.1:{proxy.server_port}")
+        proxy.shutdown()
+    assert done.returncode == 0, done.stderr
+
+
 # ── install.ps1 ──
 
 
@@ -420,3 +532,43 @@ def test_ps1_iex_leaves_the_window_open(box, shell):
     done = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-Command", command], capture_output=True, text=True,
                           env=box.env(FAKE_NO_COMPOSE=1), timeout=60)
     assert "still here  Stop" in done.stdout and "docker compose" in done.stdout, done.stdout + done.stderr
+
+
+@powershell
+def test_ps1_the_no_drive_file_alone_is_updated(box, shell):
+    folder = old_install(box)
+    done = box.ps(shell, "-Yes", FAKE_EXISTING=folder, FAKE_FILES=folder / "docker-compose.nodrive.yaml",
+                  FAKE_NO_APP=1, HOLOBURN_WAIT=1)
+    assert any(c.startswith("compose -f ") and c.endswith("nodrive.yaml up -d holoburn") for c in box.calls()), done.stdout
+    assert not (folder / "docker-compose.yaml").exists()
+
+
+@powershell
+def test_ps1_an_update_keeps_the_address_and_the_text(box, shell):
+    folder = box.home / "holoburn"
+    assert box.ps(shell, "-Yes", "-Port", str(box.port)).returncode == 0
+    box.stop_app()
+    file = folder / ("." + "env")
+    text = file.read_text().replace(f"127.0.0.1:{box.port}", f'"[::1]:{box.port}"') + "MY_OWN=za\u017c\u00f3\u0142\u0107\n"
+    file.write_bytes(text.encode())
+    done = box.ps(shell, "-Yes")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert file.read_bytes().decode() == text
+    box.stop_app()
+    new = free_port()
+    done = box.ps(shell, "-Yes", "-Port", str(new))
+    assert done.returncode == 0, done.stdout + done.stderr
+    written = file.read_text(encoding="utf-8").splitlines()
+    assert f"HOLOBURN_PUBLISH=[::1]:{new}" in written and "MY_OWN=za\u017c\u00f3\u0142\u0107" in written
+
+
+@powershell
+def test_ps1_a_stack_without_holoburn_and_an_image_of_that_name(box, shell):
+    folder = box.home / "holoburn"
+    done = box.ps(shell, "-Yes", "-Port", str(box.port), FAKE_IMAGE=1,
+                  http_proxy="http://127.0.0.1:1", HTTP_PROXY="http://127.0.0.1:1")
+    assert done.returncode == 0, done.stdout + done.stderr
+    box.stop_app()
+    (folder / "docker-compose.yaml").write_text("# mine\n")
+    done = box.ps(shell, "-Yes", FAKE_SERVICES="web db")
+    assert done.returncode == 1 and "no service named holoburn" in done.stdout, done.stdout + done.stderr

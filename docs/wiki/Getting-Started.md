@@ -34,7 +34,11 @@ The script asks:
 - whether other devices on your network may open it (no),
 - on Linux, whether to use the disc drive it found (yes).
 
-Press Enter to take the answer in brackets. The script never installs Docker and does not need admin rights unless Docker does. It writes the compose files into the folder, starts HoloBurn and prints the address. Run it again to update: your settings and your work stay. To change an answer, add it, as in `curl -fsSL https://holoburn.com/install.sh | sh -s -- --lan` (`--help` lists them). On Windows save the script and run `.\install.ps1 -Lan`.
+Press Enter to take the answer in brackets. The script never installs Docker and does not need admin rights unless Docker does. It writes the compose files into the folder, starts HoloBurn and prints the address. Run it again to update: your settings and your work stay. To change an answer, add it, as in `curl -fsSL https://holoburn.com/install.sh | sh -s -- --lan` (`--help` lists them). On Windows use this form instead, with the options at the end:
+
+```powershell
+& ([scriptblock]::Create((irm https://holoburn.com/install.ps1))) -Lan
+```
 
 To remove HoloBurn, run `docker compose down` in the folder, then delete the folder. Deleting it deletes your work.
 
@@ -94,7 +98,7 @@ Answer yes when it asks about your drive. If it found more than one, pick the on
 
 ## 3. Check that it works
 
-1. Open `http://localhost:8765`, or use the machine's address from another computer.
+1. Open `http://localhost:8765`. If you answered yes to network access, the machine's address also works from another computer.
 2. Look at the drive status at the bottom of the left menu. If it says `No drive`, see [The drive isn't found](Troubleshooting.md#the-drive-isnt-found).
 3. Put in a blank disc and [check it](Discs.md#check-the-media-id).
 

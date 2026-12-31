@@ -74,7 +74,7 @@ services:
 
     function Read-Setting([string]$key) {
         if (-not (Test-Path -LiteralPath '.env')) { return '' }
-        $line = Get-Content -LiteralPath '.env' | Where-Object { $_.StartsWith("$key=") } | Select-Object -Last 1
+        $line = Get-Content -LiteralPath '.env' -Encoding UTF8 | Where-Object { $_.StartsWith("$key=") } | Select-Object -Last 1
         if ($line) { return $line.Substring($key.Length + 1).Trim() }
         return ''
     }
@@ -89,7 +89,7 @@ services:
         # Nothing to change: leave the file exactly as it is, line order included.
         if ($value -ne '' -and (Read-Setting $key) -ceq $value) { return }
         $lines = @()
-        if (Test-Path -LiteralPath '.env') { $lines = @(Get-Content -LiteralPath '.env' | Where-Object { -not $_.StartsWith("$key=") }) }
+        if (Test-Path -LiteralPath '.env') { $lines = @(Get-Content -LiteralPath '.env' -Encoding UTF8 | Where-Object { -not $_.StartsWith("$key=") }) }
         Write-File '.env' (($lines + "$key=$value") -join "`n")
     }
 
@@ -106,6 +106,30 @@ services:
             return (New-Object Windows.Globalization.Calendar).GetTimeZone()
         } catch { }
         return 'UTC'
+    }
+
+    # The container's list of compose files, when "docker compose" alone would not use the same ones (-f).
+    function Get-StartedWith([string]$label, [string]$name) {
+        if (-not $label -or $label -eq '<no value>') { return @() }
+        $list = @($label -split ',')
+        $own = (Split-Path -Leaf $list[0]) -ne $name
+        foreach ($other in ($list | Select-Object -Skip 1)) {
+            if ((Split-Path -Leaf $other) -notmatch '^(docker-)?compose\.override\.ya?ml$') { $own = $true }
+        }
+        if (-not $own -or ($list | Where-Object { -not (Test-Path -LiteralPath $_) })) { return @() }
+        return $list
+    }
+
+    # True when HoloBurn answers. No proxy: this is our own machine.
+    function Test-Answer([string]$uri) {
+        try {
+            $request = [Net.WebRequest]::Create($uri)
+            $request.Proxy = $null
+            $request.Timeout = 3000
+            $request.GetResponse().Close()
+            return $true
+        }
+        catch { return $false }
     }
 
     function Test-Docker {
@@ -152,9 +176,9 @@ services:
 
         # A HoloBurn container may exist already. Then its folder is the one to update.
         $there = ''
-        $null = docker inspect holoburn 2>&1
+        $null = docker container inspect holoburn 2>&1
         if ($LASTEXITCODE -eq 0) {
-            $there = "$(docker inspect --format '{{index .Config.Labels `com.docker.compose.project.working_dir`}}' holoburn 2>$null)".Trim()
+            $there = "$(docker container inspect --format '{{index .Config.Labels `com.docker.compose.project.working_dir`}}' holoburn 2>$null)".Trim()
             if (-not $there -or $there -eq '<no value>') {
                 throw "a container named holoburn exists already and Docker Compose did not make it.`nRemove it first (its data volume stays): docker rm -f holoburn"
             }
@@ -184,25 +208,61 @@ services:
         # The same order in which Docker Compose looks for its file.
         $file = 'compose.yaml', 'compose.yml', 'docker-compose.yaml', 'docker-compose.yml' |
             Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-        $managed = $true
-        if ($file -and -not (Select-String -LiteralPath $file -SimpleMatch 'Written by the HoloBurn installer' -Quiet)) {
-            $managed = $false
-            Write-Host "Found your own $file here. It stays as it is; only the image is updated."
-            if ($port -or $lan) { Write-Host "Port and network options are ignored: change $file by hand." }
+
+        # A container started with "docker compose -f ..." is updated with the same files.
+        $started = @()
+        if ($there) {
+            $label = "$(docker container inspect --format '{{index .Config.Labels `com.docker.compose.project.config_files`}}' holoburn 2>$null)".Trim()
+            $started = @(Get-StartedWith $label "$file")
+        }
+        # The guide of 1.8.0 had people download only this file and start it with -f.
+        if (-not $started -and -not $file -and (Test-Path -LiteralPath 'docker-compose.nodrive.yaml')) {
+            $started = @(Join-Path $dir 'docker-compose.nodrive.yaml')
         }
 
-        $running = "$(docker compose ps -q holoburn 2>$null)".Trim()
+        $managed = $true
+        $names = $file
+        $run = 'docker compose'
+        $files = @()
+        if ($started) {
+            $short = @($started | ForEach-Object { if ((Split-Path -Parent $_) -eq $dir) { Split-Path -Leaf $_ } else { $_ } })
+            foreach ($one in $started) { $files += '-f', $one }
+            foreach ($one in $short) { $run += " -f `"$one`"" }
+            $names = $short -join ' '
+            $file = $names
+            $managed = $false
+        }
+        elseif ($file -and -not (Select-String -LiteralPath $file -SimpleMatch 'Written by the HoloBurn installer' -Quiet)) {
+            $managed = $false
+        }
+        if (-not $managed) {
+            Write-Host "Found your own $names here. It stays as it is; only the image is updated."
+            if ($port -or $lan) { Write-Host "Port and network options are ignored: change $names by hand." }
+        }
+        if ($file) {
+            $services = @(docker compose @files config --services)
+            if ($LASTEXITCODE -ne 0) { throw "docker compose cannot read $names. Read the message above." }
+            if ($services -notcontains 'holoburn') {
+                throw "there is no service named holoburn in $names, so there is nothing to update.`nName the service holoburn, or choose another folder with -Dir."
+            }
+        }
+
+        $running = "$(docker compose @files ps -q holoburn 2>$null)".Trim()
 
         if ($managed) {
-            $old = Read-Setting 'HOLOBURN_PUBLISH'
-            $oldPort = ''
+            # The published address may be quoted, or name one address of this machine (100.64.0.5:8765, [::1]:8765).
+            $old = (Read-Setting 'HOLOBURN_PUBLISH').Trim('"', "'")
+            $oldPort = ($old -split ':')[-1]
+            $oldHost = ''
+            if ($old.Contains(':')) { $oldHost = $old.Substring(0, $old.LastIndexOf(':')) }
             $oldLan = ''
-            if ($old.StartsWith('127.0.0.1:')) { $oldPort = $old.Substring(10); $oldLan = '0' }
-            elseif ($old) { $oldPort = ($old -split ':')[-1]; $oldLan = '1' }
+            if ($old.StartsWith('127.0.0.1:')) { $oldLan = '0' }
+            elseif ($old) { $oldLan = '1' }
+            $askedPort = $port
+            $askedLan = $lan
 
             if (-not $file) {
                 # A new install: ask.
-                $given = $port
                 if (-not $port) {
                     $default = '8765'
                     if ($oldPort) { $default = $oldPort }
@@ -212,7 +272,7 @@ services:
                     if (-not (Test-Port $port)) { $why = "$port is not a port number." }
                     elseif (-not $running -and (Test-Busy ([int]$port))) { $why = "Port $port is taken by another program." }
                     else { break }
-                    if ($yes -or $given) { throw "$why Choose another with -Port." }
+                    if ($yes -or $askedPort) { throw "$why Choose another with -Port." }
                     Write-Host $why
                     $port = Ask 'Port' '8766'
                 }
@@ -234,57 +294,68 @@ services:
                 Write-Host 'HoloBurn is set up here already. Keeping your settings and updating.'
                 if (-not $port) { $port = $oldPort }
                 if (-not $port) { $port = '8765' }
-                if (-not $lan) { $lan = $oldLan }
-                if (-not $lan) { $lan = '1' }
             }
 
-            if ($lan -eq '1') { Write-Setting 'HOLOBURN_PUBLISH' $port }
-            else { Write-Setting 'HOLOBURN_PUBLISH' "127.0.0.1:$port" }
+            # An update leaves the address alone unless you give a port or network option.
+            if (-not $file -or $askedPort -or $askedLan) {
+                $address = ''
+                if (-not $askedLan -and $old) { $address = $oldHost }
+                elseif ($lan -eq '0') { $address = '127.0.0.1' }
+                if ($address) { Write-Setting 'HOLOBURN_PUBLISH' "${address}:$port" }
+                else { Write-Setting 'HOLOBURN_PUBLISH' $port }
+            }
             if (-not (Read-Setting 'HOLOBURN_TZ')) { Write-Setting 'HOLOBURN_TZ' (Get-TimeZoneName) }
             if (-not $file) { Write-File 'docker-compose.yaml' $compose }
         }
 
         Write-Host ''
         Write-Host 'Downloading HoloBurn (a few minutes the first time)...'
-        docker compose pull
+        docker compose @files pull holoburn
         if ($LASTEXITCODE -ne 0) { throw 'the download failed. Check your internet connection and run this again.' }
         Write-Host 'Starting...'
-        docker compose up -d
+        docker compose @files up -d holoburn
         if ($LASTEXITCODE -ne 0) { throw 'HoloBurn did not start. Read the message above. If the port is taken, run this again with -Port.' }
 
-        $published = "$(docker compose port holoburn 8765 2>$null | Select-Object -First 1)".Trim()
+        $published = "$(docker compose @files port holoburn 8765 2>$null | Select-Object -First 1)".Trim()
         $urlPort = ($published -split ':')[-1]
         if (-not (Test-Port $urlPort)) { $urlPort = $port }
         if (-not $urlPort) { $urlPort = '8765' }
-        $url = "http://localhost:$urlPort"
+        # Ask at the address HoloBurn is published on: it may be one address only.
+        $ip = ''
+        if ($published.Contains(':')) { $ip = $published.Substring(0, $published.LastIndexOf(':')).Trim('[', ']') }
+        $everywhere = $ip -eq '' -or $ip -eq '0.0.0.0' -or $ip -eq '::'
+        $reach = $ip
+        if ($everywhere) { $reach = '127.0.0.1' }
+        elseif ($ip.Contains(':')) { $reach = "[$ip]" }
+        $shown = $reach
+        if ($reach -eq '127.0.0.1') { $shown = 'localhost' }
+        $url = "http://${shown}:$urlPort"
 
         Write-Host 'Waiting for HoloBurn to answer...'
         $limit = 90
         if ($env:HOLOBURN_WAIT) { $limit = [int]$env:HOLOBURN_WAIT }
         $ready = $false
         for ($i = 0; $i -lt $limit -and -not $ready; $i++) {
-            try {
-                $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 -Uri "http://127.0.0.1:$urlPort/healthz" -ErrorAction Stop
-                $ready = $true
-            }
-            catch { Start-Sleep -Seconds 2 }
+            if (Test-Answer "http://${reach}:$urlPort/healthz") { $ready = $true }
+            else { Start-Sleep -Seconds 2 }
         }
         if (-not $ready) {
-            docker compose logs --tail 30
+            docker compose @files logs --tail 30 holoburn
             throw "HoloBurn does not answer at $url yet. The log is above. Folder: $dir"
         }
 
         Write-Host ''
         Write-Host "HoloBurn is running: $url" -ForegroundColor Green
-        if (-not $published.StartsWith('127.0.0.1:')) {
-            Write-Host "From other devices:  http://$([Net.Dns]::GetHostName()):$urlPort"
+        if ($ip -ne '127.0.0.1' -and $ip -ne '::1') {
+            if ($everywhere) { Write-Host "From other devices:  http://$([Net.Dns]::GetHostName()):$urlPort" }
             Write-Host 'It has no password until you set one in Settings > Security.'
         }
         Write-Host 'On Windows, HoloBurn makes the disc image and you burn it with another program.'
         Write-Host ''
         Write-Host "Folder:  $dir  (your work is in data)"
-        Write-Host "Update:  run the installer again, or: cd `"$dir`"; docker compose pull; docker compose up -d"
-        Write-Host "Stop:    cd `"$dir`"; docker compose down"
+        Write-Host "Update:  run the installer again, or: cd `"$dir`"; $run pull holoburn; $run up -d holoburn"
+        if ($managed) { Write-Host "Stop:    cd `"$dir`"; $run down" }
+        else { Write-Host "Stop:    cd `"$dir`"; $run stop holoburn" }
         Write-Host 'Remove:  stop it, then delete the folder. That deletes your work too.'
     }
 

@@ -58,9 +58,9 @@ valid_port() {
 # http_answers URL: true when something answers there.
 http_answers() {
   if command -v curl >/dev/null 2>&1; then
-    curl -fs -o /dev/null --max-time 3 "$1" </dev/null
+    curl --noproxy '*' -fs -o /dev/null --max-time 3 "$1" </dev/null
   elif command -v wget >/dev/null 2>&1; then
-    wget -q -O /dev/null -T 3 -t 1 "$1" </dev/null
+    wget -Y off -q -O /dev/null -T 3 -t 1 "$1" </dev/null
   else
     docker compose exec -T holoburn python3 -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8765/healthz")' </dev/null >/dev/null 2>&1
   fi
@@ -69,10 +69,10 @@ http_answers() {
 # port_busy N: true when a program already listens on the port. Without curl or wget it cannot tell.
 port_busy() {
   if command -v curl >/dev/null 2>&1; then
-    rc=0; curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" </dev/null || rc=$?
+    rc=0; curl --noproxy '*' -s -o /dev/null --max-time 2 "http://127.0.0.1:$1/" </dev/null || rc=$?
     [ "$rc" != 7 ]
   elif command -v wget >/dev/null 2>&1; then
-    rc=0; wget -q -O /dev/null -T 2 -t 1 "http://127.0.0.1:$1/" </dev/null || rc=$?
+    rc=0; wget -Y off -q -O /dev/null -T 2 -t 1 "http://127.0.0.1:$1/" </dev/null || rc=$?
     [ "$rc" != 4 ]
   else
     return 1
@@ -180,6 +180,42 @@ our_drive_file() {
   [ -f docker-compose.override.yaml ] && grep -qF "$DRIVE_MARK" docker-compose.override.yaml
 }
 
+# started_with FILES NAME: FILES is the container's list of compose files, NAME the file "docker compose" picks in
+# this folder. Prints the list when "docker compose" alone would not use the same files (docker compose -f).
+started_with() (
+  case $1 in ''|'<no value>') exit 0 ;; esac
+  IFS=,
+  set -f
+  own=
+  first=1
+  for f in $1; do
+    name=${f##*/}
+    if [ "$first" = 1 ]; then
+      [ "$name" = "$2" ] || own=1
+      first=0
+    else
+      case $name in compose.override.y*ml|docker-compose.override.y*ml) ;; *) own=1 ;; esac
+    fi
+  done
+  [ -n "$own" ] || exit 0
+  for f in $1; do [ -f "$f" ] || exit 0; done
+  printf '%s' "$1"
+)
+
+# "docker compose" with -f for every file in $files (commas between them).
+dc() (
+  n=$#
+  IFS=,
+  set -f
+  for f in ${files:-}; do set -- "$@" -f "$f"; done
+  while [ "$n" -gt 0 ]; do
+    set -- "$@" "$1"
+    shift
+    n=$((n - 1))
+  done
+  exec docker compose "$@"
+)
+
 # Sets $drive to a device path or "none".
 choose_drive() {
   [ "$os" = Linux ] || { drive=none; return 0; }
@@ -254,8 +290,8 @@ main() {
 
   # A HoloBurn container may exist already. Then its folder is the one to update.
   there=
-  if docker inspect holoburn </dev/null >/dev/null 2>&1; then
-    there=$(docker inspect --format '{{index .Config.Labels `com.docker.compose.project.working_dir`}}' holoburn </dev/null 2>/dev/null || true)
+  if docker container inspect holoburn </dev/null >/dev/null 2>&1; then
+    there=$(docker container inspect --format '{{index .Config.Labels `com.docker.compose.project.working_dir`}}' holoburn </dev/null 2>/dev/null || true)
     case $there in
       ''|'<no value>') fail "a container named holoburn exists already and Docker Compose did not make it.
 Remove it first (its data volume stays): docker rm -f holoburn" ;;
@@ -284,26 +320,63 @@ or remove that container first: cd \"$there\" && docker compose down"
   for f in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
     if [ -f "$f" ]; then compose=$f; break; fi
   done
+
+  # A container started with "docker compose -f ..." is updated with the same files.
+  files=
+  if [ -n "$there" ]; then
+    label=$(docker container inspect --format '{{index .Config.Labels `com.docker.compose.project.config_files`}}' holoburn </dev/null 2>/dev/null || true)
+    files=$(started_with "$label" "$compose")
+  fi
+  # The guide of 1.8.0 had people download only this file and start it with -f.
+  if [ -z "$files$compose" ] && [ -f docker-compose.nodrive.yaml ]; then files=$dir/docker-compose.nodrive.yaml; fi
+
   managed=1
-  if [ -n "$compose" ] && ! grep -q "Written by the HoloBurn installer" "$compose"; then
+  names=$compose
+  run="docker compose"
+  if [ -n "$files" ]; then
+    names=
+    old_ifs=$IFS
+    IFS=,
+    set -f
+    for f in $files; do
+      names="$names ${f#"$dir/"}"
+      run="$run -f \"${f#"$dir/"}\""
+    done
+    set +f
+    IFS=$old_ifs
+    names=${names# }
+    compose=$names
     managed=0
-    say "Found your own $compose here. It stays as it is; only the image is updated."
-    [ -z "$port$lan$drive" ] || say "Port, network and drive options are ignored: change $compose by hand."
+  elif [ -n "$compose" ] && ! grep -q "Written by the HoloBurn installer" "$compose"; then
+    managed=0
+  fi
+  if [ "$managed" = 0 ]; then
+    say "Found your own $names here. It stays as it is; only the image is updated."
+    [ -z "$port$lan$drive" ] || say "Port, network and drive options are ignored: change $names by hand."
+  fi
+  if [ -n "$compose" ]; then
+    services=$(dc config --services </dev/null) || fail "docker compose cannot read $names. Read the message above."
+    printf '%s\n' "$services" | grep -qx holoburn || fail "there is no service named holoburn in $names, so there is nothing to update.
+Name the service holoburn, or choose another folder with --dir."
   fi
 
-  running=$(docker compose ps -q holoburn </dev/null 2>/dev/null || true)
+  running=$(dc ps -q holoburn </dev/null 2>/dev/null || true)
 
   if [ "$managed" = 1 ]; then
-    old=$(env_get HOLOBURN_PUBLISH)
+    # The published address may be quoted, or name one address of this machine (100.64.0.5:8765, [::1]:8765).
+    old=$(env_get HOLOBURN_PUBLISH | tr -d "\"'")
+    old_port=${old##*:}
+    case $old in *:*) old_host=${old%:*} ;; *) old_host= ;; esac
     case $old in
-      127.0.0.1:*) old_port=${old#127.0.0.1:}; old_lan=0 ;;
-      '') old_port=; old_lan= ;;
-      *) old_port=${old##*:}; old_lan=1 ;;
+      '') old_lan= ;;
+      127.0.0.1:*) old_lan=0 ;;
+      *) old_lan=1 ;;
     esac
+    asked_port=$port
+    asked_lan=$lan
 
     if [ -z "$compose" ]; then
       # A new install: ask.
-      asked_port=$port
       if [ -z "$port" ]; then ask "Port" "${old_port:-8765}"; port=$answer; fi
       while :; do
         if ! valid_port "$port"; then why="$port is not a port number."
@@ -330,7 +403,6 @@ or remove that container first: cd \"$there\" && docker compose down"
     else
       say "HoloBurn is set up here already. Keeping your settings and updating."
       port=${port:-${old_port:-8765}}
-      lan=${lan:-${old_lan:-1}}
     fi
 
     if [ -n "$drive" ] && [ "$drive" != none ]; then
@@ -348,7 +420,14 @@ or remove that container first: cd \"$there\" && docker compose down"
       env_set HOLOBURN_DRIVE none
     fi
 
-    if [ "$lan" = 1 ]; then env_set HOLOBURN_PUBLISH "$port"; else env_set HOLOBURN_PUBLISH "127.0.0.1:$port"; fi
+    # An update leaves the address alone unless you give a port or network option.
+    if [ -z "$compose" ] || [ -n "$asked_port$asked_lan" ]; then
+      if [ -z "$asked_lan" ] && [ -n "$old" ]; then host=$old_host
+      elif [ "$lan" = 0 ]; then host=127.0.0.1
+      else host=
+      fi
+      env_set HOLOBURN_PUBLISH "${host:+$host:}$port"
+    fi
     [ -n "$(env_get HOLOBURN_TZ)" ] || env_set HOLOBURN_TZ "$(time_zone)"
     [ -n "$compose" ] || write_compose
     # Variables of this shell would win over .env, and .env is what the next "docker compose up" reads.
@@ -357,23 +436,32 @@ or remove that container first: cd \"$there\" && docker compose down"
 
   say ""
   say "Downloading HoloBurn (a few minutes the first time)..."
-  docker compose pull </dev/null || fail "the download failed. Check your internet connection and run this again."
+  dc pull holoburn </dev/null || fail "the download failed. Check your internet connection and run this again."
   say "Starting..."
-  docker compose up -d </dev/null || fail "HoloBurn did not start. Read the message above.
+  dc up -d holoburn </dev/null || fail "HoloBurn did not start. Read the message above.
 If the port is taken, run this again with --port. If it is the drive, use --drive none."
 
-  published=$(docker compose port holoburn 8765 </dev/null 2>/dev/null | head -n 1 || true)
+  published=$(dc port holoburn 8765 </dev/null 2>/dev/null | head -n 1 || true)
   host_ip=${published%:*}
   url_port=${published##*:}
   valid_port "$url_port" || url_port=${port:-8765}
-  url=http://localhost:$url_port
+  # Ask at the address HoloBurn is published on: it may be one address only.
+  host_ip=${host_ip#\[}
+  host_ip=${host_ip%\]}
+  case $host_ip in
+    ''|0.0.0.0|::) reach=127.0.0.1; shown=localhost ;;
+    127.0.0.1) reach=127.0.0.1; shown=localhost ;;
+    *:*) reach="[$host_ip]"; shown=$reach ;;
+    *) reach=$host_ip; shown=$host_ip ;;
+  esac
+  url=http://$shown:$url_port
 
   say "Waiting for HoloBurn to answer..."
   tries=0
-  until http_answers "http://127.0.0.1:$url_port/healthz"; do
+  until http_answers "http://$reach:$url_port/healthz"; do
     tries=$((tries + 1))
     if [ "$tries" -ge "${HOLOBURN_WAIT:-90}" ]; then
-      docker compose logs --tail 30 </dev/null >&2 || true
+      dc logs --tail 30 holoburn </dev/null >&2 || true
       fail "HoloBurn does not answer at $url yet. The log is above. Folder: $dir"
     fi
     sleep 2
@@ -381,21 +469,26 @@ If the port is taken, run this again with --port. If it is the drive, use --driv
 
   say ""
   say "HoloBurn is running: $url"
-  if [ "$host_ip" != 127.0.0.1 ]; then
-    addr=
-    if [ "$os" = Darwin ]; then
-      addr=$(ipconfig getifaddr en0 2>/dev/null || true)
-    else
-      addr=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
-    fi
-    [ -z "$addr" ] || say "From other devices:  http://$addr:$url_port"
-    say "It has no password until you set one in Settings > Security."
-  fi
+  case $host_ip in
+    127.0.0.1|::1) ;;
+    *)
+      case $host_ip in
+        ''|0.0.0.0|::)
+          addr=
+          if [ "$os" = Darwin ]; then
+            addr=$(ipconfig getifaddr en0 2>/dev/null || true)
+          else
+            addr=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+          fi
+          [ -z "$addr" ] || say "From other devices:  http://$addr:$url_port" ;;
+      esac
+      say "It has no password until you set one in Settings > Security." ;;
+  esac
   [ "$os" != Darwin ] || say "On macOS, HoloBurn makes the disc image and you burn it with another program."
   say ""
   say "Folder:  $dir  (your work is in data/)"
-  say "Update:  run the installer again, or: cd \"$dir\" && docker compose pull && docker compose up -d"
-  say "Stop:    cd \"$dir\" && docker compose down"
+  say "Update:  run the installer again, or: cd \"$dir\" && $run pull holoburn && $run up -d holoburn"
+  if [ "$managed" = 1 ]; then say "Stop:    cd \"$dir\" && $run down"; else say "Stop:    cd \"$dir\" && $run stop holoburn"; fi
   say "Remove:  stop it, then delete the folder. That deletes your work too."
 }
 
