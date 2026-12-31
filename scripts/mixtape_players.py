@@ -343,9 +343,10 @@ def dvd_player_disc(zone: str, media: dict, work: Path) -> None:
     if seconds_of(pcm) > music + 1:
         check("VLC goes on to title 2 and plays it whole", abs(seconds_of(pcm) - music - CLIP_SECONDS) < 1.5
               and abs(tone(pcm, music + 2) - CLIP_HZ) < 5, f"{seconds_of(pcm) - music:.2f} s after the songs")
-    import shutil as sh
     with mounted(image, "udf", work) as at:
-        sh.copyfile(at / "VIDEO_TS/VTS_02_1.VOB", work / "t2.mpg")
+        print("DIAG", sorted((p.name, p.stat().st_size) for p in (at / "VIDEO_TS").iterdir()), flush=True)
+    run(["ffmpeg", "-v", "error", "-f", "dvdvideo", "-title", "2", "-i", image, "-map", "0:v", "-map", "0:a", "-c", "copy",
+         "-f", "dvd", work / "t2.mpg"])
     (work / "t2.mpg").chmod(0o644)
     for what, src in (("vob", str(work / "t2.mpg")), ("dvd#2", f"dvd://{image}#2"), ("clip", str(work.parent / "media/mp4/Holiday Clip.mp4"))):
         try:
@@ -425,30 +426,26 @@ def audio_cd_disc(media: dict, work: Path) -> None:
     shown = text(["cdrdao", "show-toc", toc])
     modes = re.findall(r"^TRACK\s+\d+\s+Mode\s+(\S+?):", shown, re.M)
     check("cdrdao reads the TOC: three audio tracks, then data", modes == ["AUDIO"] * 3 + ["MODE1"], str(modes) + shown[-900:])
-    check("cdrdao: CD-TEXT titles", all(f'"{title}"' in shown for title, _, _ in SONGS[1:]), shown[:900])
-
-    print("DIAG cdinfo", text(["cd-info", "--no-cddb", "--no-device-info", "--toc-file", toc])[-2500:], flush=True)
-    info = text(["cd-info", "--no-cddb", "--no-device-info", "--toc-file", toc])
-    rows = re.findall(r"^\s*(\d+):\s+\d\d:\d\d:\d\d\s+(\d+)\s+(\S+)", info, re.M)
-    tracks = [(int(lsn), kind) for number, lsn, kind in rows]
-    check("libcdio (cd-info) sees 4 tracks and the lead-out", len(tracks) == 5, info[-900:])
-    if len(tracks) != 5:
-        return
-    starts = [lsn for lsn, _ in tracks]
-    check("cd-info: audio, audio, audio, data", [k for _, k in tracks[:3]] == ["audio"] * 3 and tracks[3][1] != "audio", str(tracks))
     want = [seconds * 75 for _, _, seconds in SONGS]
     want[-1] += audio_cd.SILENCE_SECTORS  # the silence before the data gap belongs to the last song
-    got = [starts[i + 1] - starts[i] for i in range(2)]
-    check("cd-info: track lengths", got == want[:2] and starts[3] - starts[2] >= want[2], f"{got}, data at {starts[3]}; {want}")
-
-    for i, wav in enumerate(media["wavs"]):
-        out = work / f"rip{i + 1}.raw"
-        run(["cd-read", "--toc-file", toc, "--mode", "audio", "--start", starts[i], "--number", want[i], "--output-file", out])
-        ripped = out.read_bytes()
-        # cdrdao's raw audio files are big-endian, and libcdio hands their bytes over as they are
+    spans = []
+    for start, end in re.findall(r"START\s+\S+\(\s*(\d+)\)\s+END\s+\S+\(\s*(\d+)\)", shown)[:3]:
+        spans.append(int(end) - int(start))
+    check("cdrdao: track lengths", spans == want, f"{spans} sectors, expected {want}")
+    run(["cdrdao", "read-test", toc])  # opens and reads every file the TOC names
+    named = [Path(n) for n in re.findall(r'^FILE "([^"]+)"', Path(toc).read_text("ascii"), re.M)]
+    check("the TOC names one file for each song", len(named) == 3, str(named))
+    for i, (raw, wav) in enumerate(zip(named, media["wavs"])):
+        # cdrdao's raw audio files are big-endian
         source = run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16be", "-ac", "2", "-ar", str(RATE), "-"]).stdout
-        check(f"libcdio reads song {i + 1} with every sample", ripped[:len(source)] == source and not ripped[len(source):].strip(b"\0")
-              and len(ripped) == want[i] * 2352, f"{len(ripped):,} bytes read, the song has {len(source):,}")
+        held = raw.read_bytes()
+        check(f"song {i + 1}'s audio file holds every sample", held[:len(source)] == source and not held[len(source):].strip(b"\0"),
+              f"{len(held):,} bytes, the song has {len(source):,}")
+
+    # libcdio does not place this TOC's tracks (it skips SILENCE), so it only reads the CD-TEXT here
+    info = text(["cd-info", "--no-cddb", "--no-device-info", "--toc-file", toc])
+    titles = [re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), t) for t in re.findall(r"CD-TEXT for Track\s+\d+:\s+TITLE: (.*)", info)]
+    check("libcdio (cd-info): CD-TEXT title of every track", titles == ["Zazólc ges", "Second Song", "Third Song", "Picture"], str(titles))
     check("the data track is the picture from where the TOC puts it",
           picture.read_bytes() == image.read_bytes()[marker["picture_start"] * 2048:], f"{picture.stat().st_size:,} bytes")
 

@@ -106,7 +106,7 @@ def test_cut_errors(tmp_path):
 
 
 def test_text_and_escaping():
-    assert ac.cd_text_bytes("Café  –\tŁódź “x” 音") == b'Caf\xe9 - ?\xf3dz "x" ?'
+    assert ac.cd_text_bytes("Café  –\tŁódź “x” 音") == b'Caf\xe9 - L\xf3dz "x" ?'
     assert ac.toc_string(b'a "b" \\ \xe9') == r'"a \042b\042 \134 \351"'
 
 

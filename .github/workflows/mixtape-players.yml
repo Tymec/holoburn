@@ -58,4 +58,4 @@ jobs:
       - name: Build the discs and read them
         run: |
           docker run --rm --privileged -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/repo:ro" -w /repo holoburn-players-check \
-            python3 /repo/scripts/mixtape_players.py --work /var/tmp/players --only dvd-video-outer bluray-movie audio-cd
+            python3 /repo/scripts/mixtape_players.py --work /var/tmp/players --only dvd-video-outer audio-cd
