@@ -399,6 +399,7 @@ function switchTab(tabName) {
     window.loadAssistantKeys?.(); // a key may have been used since the page loaded
     refreshSettings();
     checkRwBuild();
+    loadBurnHelper();
   }
 }
 
@@ -4959,6 +4960,100 @@ async function findRwWorkers() {
   }
 }
 
+// ───────── Burn Helper (M6.3): burns on a Windows or macOS PC ─────────
+let bhPaired = false;
+let bhTimer = 0;
+
+function renderBurnHelper(s) {
+  bhPaired = !!s.paired;
+  const badge = $("#bh-status-badge");
+  badge.textContent = !s.paired ? "Not set up" : s.burning ? "Burning" : s.online ? "Connected" : "Offline";
+  badge.classList.toggle("holo", !!s.online);
+  badge.classList.toggle("warn", !!s.paired && !s.online);
+  $("#btn-bh-unpair").hidden = !s.paired;
+  let text = "";
+  if (s.online) {
+    text = `Connected: ${[s.computer, s.device, s.model].filter(Boolean).join(" · ") || "waiting for a drive"}.`;
+    if (s.outdated) text += " The helper is older than this HoloBurn: download it again.";
+    if (s.local_drive) text += " HoloBurn's own drive is used while it is connected.";
+  } else if (s.paired) {
+    text = "The helper is not running. Start the downloaded file on the PC with the drive.";
+  }
+  setTestStatus($("#bh-status"), text, !!(s.online && s.outdated));
+}
+
+// Asked again every few seconds only while the card is on screen, so it shows when the helper connects
+async function loadBurnHelper() {
+  clearTimeout(bhTimer);
+  const card = $("#settings-burn-helper-card");
+  if (!card || !card.offsetParent) return;
+  try {
+    const res = await fetch("/api/burn-helper");
+    if (res.ok) renderBurnHelper(await res.json());
+  } catch (e) {}
+  clearTimeout(bhTimer);
+  bhTimer = setTimeout(loadBurnHelper, 5000);
+}
+
+async function downloadBurnHelper(btn) {
+  const out = $("#bh-status");
+  if (bhPaired && !(await confirmDialog({
+    title: "Download a New Helper?",
+    alertHtml: "The helper file you downloaded before stops working. Only the newest one can burn.",
+    okText: "Download",
+  }))) return;
+  btn.disabled = true;
+  try {
+    const res = await fetch("/api/burn-helper/pair", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ os: btn.dataset.bhOs, server_url: location.origin }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || "Download failed");
+    const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") || "");
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = name ? name[1] : "holoburn-burn-helper";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    loadBurnHelper();
+  } catch (err) {
+    clearTimeout(bhTimer);
+    setTestStatus(out, `Failed: ${failReason(err) || "Download failed"}`, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function bindBurnHelper() {
+  const card = $("#settings-burn-helper-card");
+  if (!card || card.dataset.bound) return;
+  card.dataset.bound = "1";
+  $("#bh-local-hint").hidden = !["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+  card.querySelectorAll("[data-bh-os]").forEach((b) => b.addEventListener("click", () => downloadBurnHelper(b)));
+  $("#btn-bh-unpair").addEventListener("click", async () => {
+    if (!(await confirmDialog({
+      title: "Remove the Burn Helper?",
+      alertHtml: "The downloaded file stops working. To burn on that PC again, download a new one.",
+      okText: "Remove Helper",
+      danger: true,
+    }))) return;
+    try {
+      const res = await fetch("/api/burn-helper/unpair", { method: "POST" });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.detail || "Could not remove the helper");
+      renderBurnHelper(d);
+    } catch (err) {
+      clearTimeout(bhTimer);
+      setTestStatus($("#bh-status"), `Failed: ${failReason(err)}`, true);
+    }
+  });
+  // The card is on a sub-tab of Settings: load it when it comes into view
+  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadBurnHelper(); }).observe(card);
+}
+
 function bindRenderWorkerSettings() {
   if (!$("#rw-url") || $("#rw-url").dataset.bound) return;
   $("#rw-url").dataset.bound = "1";
@@ -5153,7 +5248,7 @@ function bindSettingsControls() {
   // Auto-save on any change in Settings tab
   $$("#tab-settings input, #tab-settings select").forEach((el) => {
     // Security and the render worker save themselves (their own buttons and handlers): nothing here is saved for them.
-    if (el.closest("#settings-site-password-card, #settings-burn-pin-card, #settings-render-worker-card")) return;
+    if (el.closest("#settings-site-password-card, #settings-burn-pin-card, #settings-render-worker-card, #settings-burn-helper-card")) return;
     el.addEventListener("change", () => {
       // D15-7: a CD's speeds are the drive's and are not the saved default, so nothing is saved or reported
       if (el.id === "burn-speed" && el.dataset.family === "cd") { updateActiveBurnSummary(); return; }
@@ -5255,6 +5350,7 @@ function bindSettingsControls() {
   });
 
   bindRenderWorkerSettings();
+  bindBurnHelper();
 
   $("#btn-theme-toggle")?.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
@@ -11071,6 +11167,12 @@ docker restart holoburn</pre>
     title: "Set Up and Find a Worker",
     desc: "Set Up the Worker gives a docker run or docker-compose.yml snippet for the PC, filled in with a worker name and your token. Run it there. Find Workers on My Network scans a subnet (leave it empty to detect yours) and lists the workers it finds. Answers as paired means the worker gave the right answer for the token saved in HoloBurn. It does not prove which device it is, so check the address too. Use saves the address, turns the worker on and tests it, and asks first when the worker is not paired. If the token differs, recreate the worker with the snippet or paste its token.",
     rec: "After Use, press Test Connection.",
+  },
+  burn_helper: {
+    category: "Burning",
+    title: "Burn Helper (Windows and macOS)",
+    desc: "Docker on Windows and macOS cannot reach a disc drive. The burn helper is an optional small program for the PC with the drive. Download it in Settings → Assistants & Worker, start it, and leave its window open. Burn then writes the disc on that PC, with the same questions, Burn PIN and batch log as a drive on the server. The helper only calls HoloBurn: nothing on the network can call the helper. A drive on the server itself is used first. The helper writes DVD-R, DVD+R, CD-R and, on Windows or with growisofs on a Mac, BD-R. Rewritable discs, dual layer discs, music CDs and calibration discs are not supported yet.",
+    rec: "It has not been tried on a real drive yet. Start with a cheap blank.",
   },
   settings_default_preset: {
     category: "Settings",

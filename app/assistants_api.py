@@ -40,7 +40,7 @@ except ImportError:  # pragma: no cover - package-style import
 
 # Routes a key may never reach over REST, even a valid Script key: key management, the audit
 # log, settings (they hold third-party API tokens) and the data backup (contains settings).
-KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker", "/api/site-auth", "/api/ai/test")
+KEYED_DENY_PREFIXES = ("/api/assistants", "/api/activity", "/api/settings", "/api/backup", "/api/render-worker", "/api/burn-helper", "/api/site-auth", "/api/ai/test")
 # Activity entries of keyed reads: a repeat of the same read within this time is not logged again, and only this much of
 # the query is kept.
 READ_REPEAT_S = 600
