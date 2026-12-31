@@ -207,6 +207,12 @@ def vlc(source: str, work: Path) -> bytes:
     r = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "cvlc", "--play-and-exit",
              "--no-bluray-menu", "--no-sout-video", "--no-sout-spu", "--sout-keep", f"--sout={sout}", source, "vlc://quit"],
             timeout=90)
+    print("DIAG vlc", source.split("/")[-1], wav.stat().st_size if wav.is_file() else None, flush=True)
+    if "DIAG" in os.environ or "bluray" in source or source.endswith("#2"):
+        v = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "timeout", "40", "cvlc", "-vv",
+                 "--play-and-exit", "--no-bluray-menu", "--vout=dummy", "--aout=dummy", source, "vlc://quit"], timeout=60, ok_codes=(0, 124))
+        lines = [l for l in v.stderr.decode("utf-8", "replace").splitlines() if any(k in l.lower() for k in ("error", "warn", "bluray", "dvd", "title", "chapter", "eof", "end of", "length"))]
+        print("DIAG log", "\n".join(lines[-60:])[-5000:], flush=True)
     if not wav.is_file():
         raise RuntimeError("VLC played nothing: " + r.stderr.decode("utf-8", "replace")[-800:])
     return run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"]).stdout
@@ -331,6 +337,11 @@ def dvd_player_disc(zone: str, media: dict, work: Path) -> None:
     if seconds_of(pcm) > music + 1:
         check("VLC goes on to title 2 and plays it whole", abs(seconds_of(pcm) - music - CLIP_SECONDS) < 1.5
               and abs(tone(pcm, music + 2) - CLIP_HZ) < 5, f"{seconds_of(pcm) - music:.2f} s after the songs")
+    with mounted(image, "udf", work) as at:
+        vob = at / "VIDEO_TS/VTS_02_1.VOB"
+        print("DIAG vob seconds", seconds_of(vlc(str(vob), work)), "dvd://", seconds_of(vlc(f"dvd://{image}#2", work)), flush=True)
+        print("DIAG", text(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "compact", vob]), flush=True)
+    print("DIAG control clip", seconds_of(vlc(str(work.parent / "media" / "Holiday Clip.mp4"), work)), flush=True)
     heard = seconds_of(vlc(f"dvdsimple://{image}#2", work))
     check("VLC plays DVD title 2 to the end", abs(heard - CLIP_SECONDS) < 1, f"{heard:.2f} s")
 
@@ -398,6 +409,8 @@ def audio_cd_disc(media: dict, work: Path) -> None:
     marker = audio_cd.make_audio_cd(work, image, media["wavs"], geo, names=[p.name for p in media["wavs"]], album="Players")
     toc, picture = audio_cd.burn_files(work, marker, image)
 
+    print("DIAG", text(["cd-info", "--help"]), text(["cd-read", "--help"]), flush=True)
+    print("DIAG", text(["cd-info", "--no-cddb", "--no-device-info", "-t", toc], ok_codes=(0, 1, 100))[-3000:], flush=True)
     shown = text(["cdrdao", "show-toc", toc])
     modes = re.findall(r"^TRACK\s+\d+\s+Mode\s+(\S+?):", shown, re.M)
     check("cdrdao reads the TOC: three audio tracks, then data", modes == ["AUDIO"] * 3 + ["MODE1"], str(modes) + shown[-900:])
