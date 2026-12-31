@@ -1,0 +1,61 @@
+name: Mixtape players
+
+# Builds a tiny disc of every Mixtape kind with the app image and reads each one with other software (kernel, 7-Zip,
+# lsdvd, ffmpeg, VLC, libbluray, cdrdao, libcdio): scripts/mixtape_players.py.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "app/mixtape*.py"
+      - "app/bd_mixtape.py"
+      - "app/bluray*.py"
+      - "app/udf250.py"
+      - "app/dvd_*.py"
+      - "app/audio_cd.py"
+      - "app/cd_build.py"
+      - "app/disc_id.py"
+      - "app/server.py"
+      - "cli-patch/**"
+      - "Dockerfile"
+      - "scripts/mixtape_players*"
+      - ".github/workflows/mixtape-players.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mixtape-players-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  players:
+    name: Players read the discs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      # Reads the layer cache that the CI workflow's Docker build writes
+      - name: Build the app image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          tags: holoburn:players
+          cache-from: type=gha
+
+      # The default builder, not the one set up above: it has to see the image that was just loaded
+      - name: Add the readers
+        run: docker buildx build --builder default --load -t holoburn-players-check - < scripts/mixtape_players.Dockerfile
+
+      # Privileged: the Linux kernel mounts each image
+      - name: Build the discs and read them
+        run: |
+          docker run --rm --privileged -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/repo:ro" -w /repo holoburn-players-check \
+            python3 /repo/scripts/mixtape_players.py --work /var/tmp/players
