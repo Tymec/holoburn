@@ -30,6 +30,8 @@ RATE = 44100
 BD_SECTORS = 12_219_392
 SONGS = (("Zażółć gęś", 440, 5), ("Second Song", 660, 6), ("Third Song", 880, 7))  # title, Hz, seconds
 CLIP_SECONDS, CLIP_HZ = 6, 520
+# libbluray players hide titles under a minute from their title list, so the movie discs get a longer film.
+FILM_SECONDS = 65
 FAILED: list[str] = []
 CURRENT = ""  # the disc being checked
 
@@ -129,13 +131,17 @@ def make_media(d: Path) -> dict:
     ff("-f", "lavfi", "-i", f"testsrc2=size=1920x1080:rate=24000/1001:duration={CLIP_SECONDS}",
        "-f", "lavfi", "-i", f"sine=frequency={CLIP_HZ}:sample_rate=48000:duration={CLIP_SECONDS}", "-ac", "2",
        "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-shortest", clip)
+    film = d / "film.mkv"
+    ff("-f", "lavfi", "-i", f"testsrc2=size=1920x1080:rate=24000/1001:duration={FILM_SECONDS}",
+       "-f", "lavfi", "-i", f"sine=frequency={CLIP_HZ}:sample_rate=48000:duration={FILM_SECONDS}", "-ac", "2",
+       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-shortest", film)
     mp4 = Path(mm.convert_video(clip, d / "mp4", source_name="Holiday Clip.mkv")["path"])
     photo, notes = d / "photo.jpg", d / "Zażółć notes.txt"
     ff("-f", "lavfi", "-i", "testsrc=size=640x480:rate=1", "-frames:v", "1", photo)
     notes.write_text("A note with Polish letters: zażółć gęślą jaźń.\n" * 200, encoding="utf-8")
     deep = d / "A rather long name for a level file number 07.dat"
     deep.write_bytes(os.urandom(300_000))
-    return {"wavs": wavs, "mp3s": mp3s, "mp4": mp4, "clip": clip, "photo": photo, "notes": notes, "deep": deep}
+    return {"wavs": wavs, "mp3s": mp3s, "mp4": mp4, "clip": clip, "film": film, "photo": photo, "notes": notes, "deep": deep}
 
 
 def staged(media: dict) -> list[dict]:
@@ -208,7 +214,7 @@ def vlc(source: str, work: Path) -> bytes:
              "--no-bluray-menu", "--no-sout-video", "--no-sout-spu", "--sout-keep", f"--sout={sout}", source, "vlc://quit"],
             timeout=90)
     print("DIAG vlc", source.split("/")[-1], wav.stat().st_size if wav.is_file() else None, flush=True)
-    if "DIAG" in os.environ or "bluray" in source or source.endswith("#2"):
+    if "DIAG" in os.environ or "bluray" in source or source.endswith("#2") or source.endswith(".mpg"):
         v = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "timeout", "40", "cvlc", "-vv",
                  "--play-and-exit", "--no-bluray-menu", "--vout=dummy", "--aout=dummy", source, "vlc://quit"], timeout=60, ok_codes=(0, 124))
         lines = [l for l in v.stderr.decode("utf-8", "replace").splitlines() if any(k in l.lower() for k in ("error", "warn", "bluray", "dvd", "title", "chapter", "eof", "end of", "length"))]
@@ -337,11 +343,16 @@ def dvd_player_disc(zone: str, media: dict, work: Path) -> None:
     if seconds_of(pcm) > music + 1:
         check("VLC goes on to title 2 and plays it whole", abs(seconds_of(pcm) - music - CLIP_SECONDS) < 1.5
               and abs(tone(pcm, music + 2) - CLIP_HZ) < 5, f"{seconds_of(pcm) - music:.2f} s after the songs")
+    import shutil as sh
     with mounted(image, "udf", work) as at:
-        vob = at / "VIDEO_TS/VTS_02_1.VOB"
-        print("DIAG vob seconds", seconds_of(vlc(str(vob), work)), "dvd://", seconds_of(vlc(f"dvd://{image}#2", work)), flush=True)
-        print("DIAG", text(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "compact", vob]), flush=True)
-    print("DIAG control clip", seconds_of(vlc(str(work.parent / "media" / "Holiday Clip.mp4"), work)), flush=True)
+        sh.copyfile(at / "VIDEO_TS/VTS_02_1.VOB", work / "t2.mpg")
+    (work / "t2.mpg").chmod(0o644)
+    for what, src in (("vob", str(work / "t2.mpg")), ("dvd#2", f"dvd://{image}#2"), ("clip", str(work.parent / "media/mp4/Holiday Clip.mp4"))):
+        try:
+            print("DIAG heard", what, seconds_of(vlc(src, work)), flush=True)
+        except Exception as exc:
+            print("DIAG heard", what, str(exc)[-300:], flush=True)
+    print("DIAG", text(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "compact", work / "t2.mpg"]), flush=True)
     heard = seconds_of(vlc(f"dvdsimple://{image}#2", work))
     check("VLC plays DVD title 2 to the end", abs(heard - CLIP_SECONDS) < 1, f"{heard:.2f} s")
 
@@ -356,7 +367,7 @@ def movie_disc(preset: str, sectors: int, media: dict, work: Path) -> None:
     out.mkdir()
     job.mkdir()
     image = sparse(out / "disc.iso", sectors)
-    clip = media["clip"]
+    clip = media["film"]
     spec = {"out_dir": str(out), "out_iso": str(image), "zone": "outer", "preset": preset, "volume_label": "PLAYERS",
             "files": [{"name": clip.name, "source_path": str(clip)}], "estimated_bytes": bd_mixtape.film_plan(
                 clip, bd_mixtape.disc_kind(preset))["estimated_bytes"]}
@@ -380,8 +391,8 @@ def movie_disc(preset: str, sectors: int, media: dict, work: Path) -> None:
         streams = sorted(p for p in (at / "BDMV/STREAM").iterdir())
         check("one film stream", len(streams) == 1, str([p.name for p in streams]))
         frames, pcm = decode(streams[0])
-        want_frames = round(CLIP_SECONDS * 24000 / 1001)
-        check("ffmpeg: the stream decodes whole", abs(frames - want_frames) <= 1 and abs(seconds_of(pcm) - CLIP_SECONDS) < 0.5
+        want_frames = round(FILM_SECONDS * 24000 / 1001)
+        check("ffmpeg: the stream decodes whole", abs(frames - want_frames) <= 1 and abs(seconds_of(pcm) - FILM_SECONDS) < 0.5
               and abs(tone(pcm, 2) - CLIP_HZ) < 5,
               f"{frames} of {want_frames} frames, {seconds_of(pcm):.2f} s, {tone(pcm, 2):.0f} Hz")
     same_files("7z: every file, name and byte", made, extracted("7z", image, work))
@@ -392,9 +403,9 @@ def movie_disc(preset: str, sectors: int, media: dict, work: Path) -> None:
     found = re.findall(r"duration:\s*(\d+):(\d+):(\d+)", titles)
     lengths = [int(h) * 3600 + int(m) * 60 + int(s) for h, m, s in found]
     check("libbluray (bd_list_titles): one title of the film's length",
-          len(lengths) == 1 and abs(lengths[0] - CLIP_SECONDS) <= 1, titles[-600:])
+          len(lengths) == 1 and abs(lengths[0] - FILM_SECONDS) <= 1, titles[-600:])
     pcm = vlc(f"bluray://{image}", work)
-    check("VLC (libbluray) plays the disc to the end", abs(seconds_of(pcm) - CLIP_SECONDS) < 1 and abs(tone(pcm, 2) - CLIP_HZ) < 5,
+    check("VLC (libbluray) plays the disc to the end", abs(seconds_of(pcm) - FILM_SECONDS) < 1 and abs(tone(pcm, 2) - CLIP_HZ) < 5,
           f"{seconds_of(pcm):.2f} s, {tone(pcm, 2):.0f} Hz")
 
 
@@ -409,14 +420,15 @@ def audio_cd_disc(media: dict, work: Path) -> None:
     marker = audio_cd.make_audio_cd(work, image, media["wavs"], geo, names=[p.name for p in media["wavs"]], album="Players")
     toc, picture = audio_cd.burn_files(work, marker, image)
 
-    print("DIAG", text(["cd-info", "--help"]), text(["cd-read", "--help"]), flush=True)
+    print("DIAG", text(["cd-info", "--help"], ok_codes=(0, 1, 100))[-300:], text(["cd-read", "--help"], ok_codes=(0, 1, 100)), flush=True)
     print("DIAG", text(["cd-info", "--no-cddb", "--no-device-info", "-t", toc], ok_codes=(0, 1, 100))[-3000:], flush=True)
     shown = text(["cdrdao", "show-toc", toc])
     modes = re.findall(r"^TRACK\s+\d+\s+Mode\s+(\S+?):", shown, re.M)
     check("cdrdao reads the TOC: three audio tracks, then data", modes == ["AUDIO"] * 3 + ["MODE1"], str(modes) + shown[-900:])
     check("cdrdao: CD-TEXT titles", all(f'"{title}"' in shown for title, _, _ in SONGS[1:]), shown[:900])
 
-    info = text(["cd-info", "--no-cddb", "--no-device-info", "--cdrdao-file", toc])
+    print("DIAG cdinfo", text(["cd-info", "--no-cddb", "--no-device-info", "--toc-file", toc])[-2500:], flush=True)
+    info = text(["cd-info", "--no-cddb", "--no-device-info", "--toc-file", toc])
     rows = re.findall(r"^\s*(\d+):\s+\d\d:\d\d:\d\d\s+(\d+)\s+(\S+)", info, re.M)
     tracks = [(int(lsn), kind) for number, lsn, kind in rows]
     check("libcdio (cd-info) sees 4 tracks and the lead-out", len(tracks) == 5, info[-900:])
@@ -431,7 +443,7 @@ def audio_cd_disc(media: dict, work: Path) -> None:
 
     for i, wav in enumerate(media["wavs"]):
         out = work / f"rip{i + 1}.raw"
-        run(["cd-read", "--cdrdao-file", toc, "--mode", "audio", "--start", starts[i], "--number", want[i], "--output-file", out])
+        run(["cd-read", "--toc-file", toc, "--mode", "audio", "--start", starts[i], "--number", want[i], "--output-file", out])
         ripped = out.read_bytes()
         # cdrdao's raw audio files are big-endian, and libcdio hands their bytes over as they are
         source = run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16be", "-ac", "2", "-ar", str(RATE), "-"]).stdout
