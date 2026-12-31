@@ -44,6 +44,14 @@ def check(name: str, ok: bool, detail: str = "") -> bool:
 
 
 
+def known(name: str, ok: bool, player_fault: bool, detail: str) -> None:
+    """A fault of the player, not of the disc: reported, and failing only when the control no longer shows it."""
+    if not ok and player_fault:
+        print(f"  KNOWN {name}  (player fault: {detail})", flush=True)
+    else:
+        check(name, ok, detail)
+
+
 def run(cmd: list, timeout: int = 600, ok_codes: tuple = (0,), **kwargs) -> subprocess.CompletedProcess:
     r = subprocess.run([str(c) for c in cmd], capture_output=True, timeout=timeout, **kwargs)
     if r.returncode not in ok_codes:
@@ -213,12 +221,6 @@ def vlc(source: str, work: Path) -> bytes:
     r = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "cvlc", "--play-and-exit",
              "--no-bluray-menu", "--no-sout-video", "--no-sout-spu", "--sout-keep", f"--sout={sout}", source, "vlc://quit"],
             timeout=90)
-    print("DIAG vlc", source.split("/")[-1], wav.stat().st_size if wav.is_file() else None, flush=True)
-    if "DIAG" in os.environ or "bluray" in source or source.endswith("#2") or source.endswith(".mpg"):
-        v = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "timeout", "40", "cvlc", "-vv",
-                 "--play-and-exit", "--no-bluray-menu", "--vout=dummy", "--aout=dummy", source, "vlc://quit"], timeout=60, ok_codes=(0, 124))
-        lines = [l for l in v.stderr.decode("utf-8", "replace").splitlines() if any(k in l.lower() for k in ("error", "warn", "bluray", "dvd", "title", "chapter", "eof", "end of", "length"))]
-        print("DIAG log", "\n".join(lines[-60:])[-5000:], flush=True)
     if not wav.is_file():
         raise RuntimeError("VLC played nothing: " + r.stderr.decode("utf-8", "replace")[-800:])
     return run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"]).stdout
@@ -336,26 +338,33 @@ def dvd_player_disc(zone: str, media: dict, work: Path) -> None:
     frames, pcm = decode(image, "-f", "dvdvideo", "-title", "2")
     check("ffmpeg (libdvdnav) title 2: the whole video", abs(frames - CLIP_SECONDS * 25) <= 3 and abs(tone(pcm, 2) - CLIP_HZ) < 5,
           f"{frames} frames at 25 fps, {seconds_of(pcm):.2f} s, {tone(pcm, 2):.0f} Hz")
-    # VLC goes on to the next title by itself, as a player does, so title 1 may be followed by the video.
-    pcm = vlc(f"dvdsimple://{image}#1", work)
-    music_bytes = music * RATE * 4
-    check_songs_in_order("VLC plays DVD title 1", pcm[:music_bytes] if seconds_of(pcm) > music + 1 else pcm)
+    # dvd:// is what VLC does when it opens a disc (libdvdnav). It may go on to the next title, as a player does.
+    pcm = vlc(f"dvd://{image}#1", work)
+    check_songs_in_order("VLC plays DVD title 1", pcm[:music * RATE * 4] if seconds_of(pcm) > music + 1 else pcm)
     if seconds_of(pcm) > music + 1:
         check("VLC goes on to title 2 and plays it whole", abs(seconds_of(pcm) - music - CLIP_SECONDS) < 1.5
               and abs(tone(pcm, music + 2) - CLIP_HZ) < 5, f"{seconds_of(pcm) - music:.2f} s after the songs")
-    with mounted(image, "udf", work) as at:
-        print("DIAG", sorted((p.name, p.stat().st_size) for p in (at / "VIDEO_TS").iterdir()), flush=True)
-    run(["ffmpeg", "-v", "error", "-f", "dvdvideo", "-title", "2", "-i", image, "-map", "0:v", "-map", "0:a", "-c", "copy",
-         "-f", "dvd", work / "t2.mpg"])
-    (work / "t2.mpg").chmod(0o644)
-    for what, src in (("vob", str(work / "t2.mpg")), ("dvd#2", f"dvd://{image}#2"), ("clip", str(work.parent / "media/mp4/Holiday Clip.mp4"))):
-        try:
-            print("DIAG heard", what, seconds_of(vlc(src, work)), flush=True)
-        except Exception as exc:
-            print("DIAG heard", what, str(exc)[-300:], flush=True)
-    print("DIAG", text(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,start_time,duration", "-of", "compact", work / "t2.mpg"]), flush=True)
-    heard = seconds_of(vlc(f"dvdsimple://{image}#2", work))
+    heard = seconds_of(vlc(f"dvd://{image}#2", work))
     check("VLC plays DVD title 2 to the end", abs(heard - CLIP_SECONDS) < 1, f"{heard:.2f} s")
+
+    # VLC's "without menus" mode (libdvdread) stops about a second early. The same is measured on a plain
+    # dvdauthor folder of the same clip, which HoloBurn had no hand in, to tell a player fault from a disc fault.
+    plain = plain_dvd(media["clip"], work)
+    short = seconds_of(vlc(f"dvdsimple://{image}#2", work))
+    control = seconds_of(vlc(f"dvdsimple://{plain}#1", work))
+    known("VLC without menus (dvdsimple) plays title 2 to the end", abs(short - CLIP_SECONDS) < 0.5,
+          abs(control - CLIP_SECONDS) >= 0.5,
+          f"{short:.2f} s of {CLIP_SECONDS}; a plain dvdauthor disc of the same clip gives {control:.2f} s")
+
+
+def plain_dvd(clip: Path, work: Path) -> Path:
+    """A one-title DVD folder made with ffmpeg and dvdauthor alone."""
+    mpg, folder = work / "plain.mpg", work / "plain"
+    ff("-i", clip, "-target", "pal-dvd", mpg)
+    env = {**os.environ, "VIDEO_FORMAT": "PAL"}
+    run(["dvdauthor", "-o", folder, "-t", mpg], env=env)
+    run(["dvdauthor", "-o", folder, "-T"], env=env)
+    return folder
 
 
 # ───────────────────────── Blu-ray and AVCHD ─────────────────────────
@@ -421,8 +430,6 @@ def audio_cd_disc(media: dict, work: Path) -> None:
     marker = audio_cd.make_audio_cd(work, image, media["wavs"], geo, names=[p.name for p in media["wavs"]], album="Players")
     toc, picture = audio_cd.burn_files(work, marker, image)
 
-    print("DIAG", text(["cd-info", "--help"], ok_codes=(0, 1, 100))[-300:], text(["cd-read", "--help"], ok_codes=(0, 1, 100)), flush=True)
-    print("DIAG", text(["cd-info", "--no-cddb", "--no-device-info", "-t", toc], ok_codes=(0, 1, 100))[-3000:], flush=True)
     shown = text(["cdrdao", "show-toc", toc])
     modes = re.findall(r"^TRACK\s+\d+\s+Mode\s+(\S+?):", shown, re.M)
     check("cdrdao reads the TOC: three audio tracks, then data", modes == ["AUDIO"] * 3 + ["MODE1"], str(modes) + shown[-900:])
