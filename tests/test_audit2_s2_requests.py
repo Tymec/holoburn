@@ -1,4 +1,5 @@
 """Requests HoloBurn makes: limits, time-outs, cut-off answers, and where a key is sent. Loopback servers only."""
+import hashlib
 import http.server
 import json
 import shutil
@@ -230,17 +231,18 @@ def test_the_replicate_token_only_goes_to_replicate(monkeypatch):
 def test_a_cut_off_depth_model_is_not_installed(web, tmp_path, monkeypatch):
     whole = b"m" * 1_500_000
     base = web(lambda h: answer(h, whole[:1_200_000] if h.path == "/cut" else whole, length=len(whole)))
-    monkeypatch.setattr(depth_ai, "LOCAL_MODEL_URLS", [base + "/cut"])
+    digest = hashlib.sha256(whole).hexdigest()
+    monkeypatch.setattr(depth_ai, "LOCAL_MODELS", [(base + "/cut", digest)])
     with pytest.raises(RuntimeError, match="whole file"):
         depth_ai._ensure_local_model(tmp_path)
     assert not depth_ai.local_model_path(tmp_path).exists()
-    monkeypatch.setattr(depth_ai, "LOCAL_MODEL_URLS", [base + "/cut", base + "/ok"])
+    monkeypatch.setattr(depth_ai, "LOCAL_MODELS", [(base + "/cut", digest), (base + "/ok", digest)])
     assert depth_ai._ensure_local_model(tmp_path).read_bytes() == whole
 
 
 def test_a_far_too_big_depth_model_is_refused(web, tmp_path, monkeypatch):
     base = web(lambda h: answer(h, b"m" * 1_500_000))
-    monkeypatch.setattr(depth_ai, "LOCAL_MODEL_URLS", [base])
+    monkeypatch.setattr(depth_ai, "LOCAL_MODELS", [(base, "0" * 64)])
     monkeypatch.setattr(depth_ai, "MAX_MODEL_BYTES", 1_200_000, raising=False)
     with pytest.raises(RuntimeError, match="bigger"):
         depth_ai._ensure_local_model(tmp_path)

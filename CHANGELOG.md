@@ -45,6 +45,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- **The depth model is checked before it is used.** HoloBurn now downloads one fixed version of the model and refuses a file whose checksum does not match. A model you already have is kept.
 - Adding the first file to an empty Mixtape now turns the Mixtape on, so the files really go on the next disc. If you switch it off, it stays off.
 - 3D holograms and tilt discs on BD-R now use a different pattern angle for each view. Before, the first three views shared one angle, so the two eyes could not get different views. The angles are computed and **untested on a real disc**; the app says so where you choose them. BD-R discs with one view and 2D pictures are unchanged.
 - A BD-R hologram or tilt disc can have at most 3 views or pictures. More are refused with a message, also for old projects and scripts. Use fewer, or a DVD preset.

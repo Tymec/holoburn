@@ -58,9 +58,11 @@ def read_limited(resp: Any, cap: int, seconds: float = 600) -> bytes:
 
 MAX_MODEL_BYTES = 200_000_000  # the models are 25 to 50 MB
 LOCAL_MODEL_FILENAME = "depth-anything-v2-small-q8.onnx"
-LOCAL_MODEL_URLS = [
-    "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_quantized.onnx",
-    "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx",
+# One fixed commit of the model repository, so a changed or replaced file is never loaded
+_MODEL_REPO = "https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/4472b7362082ad9968fee890ca0f1e5aca36b93d/onnx"
+LOCAL_MODELS = [  # (url, SHA-256), tried in this order
+    (f"{_MODEL_REPO}/model_quantized.onnx", "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d"),
+    (f"{_MODEL_REPO}/model_fp16.onnx", "2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04"),
 ]
 HF_API_DEFAULT_MODEL = "depth-anything/Depth-Anything-V2-Small-hf"
 HF_API_ENDPOINT_TMPL = "https://router.huggingface.co/hf-inference/models/{model}"
@@ -136,7 +138,7 @@ def _ensure_local_model(data_dir: Path) -> Path:
             return mp
         tmp = mp.with_suffix(".onnx.tmp")
         last_err: Optional[Exception] = None
-        for url in LOCAL_MODEL_URLS:
+        for url, sha256 in LOCAL_MODELS:
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "HoloBurn/1.0"})
                 with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
@@ -146,9 +148,11 @@ def _ensure_local_model(data_dir: Path) -> Path:
                         out.write(chunk)
                     if resp.length:  # http.client ends a cut-off body like a complete one
                         raise RuntimeError("the connection closed before the whole file arrived")
-                if tmp.stat().st_size > 1_000_000:
-                    tmp.replace(mp)
-                    return mp
+                with open(tmp, "rb") as got:
+                    if hashlib.file_digest(got, "sha256").hexdigest() != sha256:
+                        raise RuntimeError("the downloaded file does not match its checksum")
+                tmp.replace(mp)
+                return mp
             except Exception as exc:
                 last_err = exc
                 tmp.unlink(missing_ok=True)
