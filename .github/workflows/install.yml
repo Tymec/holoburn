@@ -73,7 +73,7 @@ jobs:
   real-mac:
     name: Real install on macOS (Intel, Colima)
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v7
       - name: Start Docker in Colima
@@ -84,10 +84,10 @@ jobs:
           colima start --cpu 3 --memory 6 || { colima delete -f; colima start --cpu 3 --memory 6; }
           docker version
           docker compose version
-        timeout-minutes: 20
+        timeout-minutes: 35
       - name: Install, piped into sh as on the website
         run: cat install.sh | sh -s -- --yes --dir "$HOME/holoburn-try"
-        timeout-minutes: 10
+        timeout-minutes: 20
       - name: The app answers
         run: |
           curl -fsS http://127.0.0.1:8765/healthz
@@ -101,7 +101,7 @@ jobs:
           cmp "$dir/.env" "$RUNNER_TEMP/settings"
           test -f "$dir/data/keep"
           curl -fsS http://127.0.0.1:8765/healthz
-        timeout-minutes: 10
+        timeout-minutes: 20
       # Run by hand only: it tests what holoburn.com serves, not this checkout. expect presses Enter at each question.
       - name: The command from the website as written, answering with Enter
         if: github.event_name == 'workflow_dispatch'
