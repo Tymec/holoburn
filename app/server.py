@@ -206,6 +206,7 @@ try:
         cd_tree_names,
         clean_tree_path,
         compute_mixtape_layout,
+        large_file_warning,
         normalize_folder,
         sanitize_volume_label,
         SECTOR_SIZE,
@@ -365,6 +366,7 @@ except ImportError:
         cd_tree_names,
         clean_tree_path,
         compute_mixtape_layout,
+        large_file_warning,
         normalize_folder,
         sanitize_volume_label,
         SECTOR_SIZE,
@@ -8330,6 +8332,7 @@ async def list_outputs() -> dict[str, Any]:
                 "preset": meta.get("preset"),
                 "preset_warning": preset_mismatch(str(meta.get("preset") or "")) if iso else "",
                 "burn_warning": _reburn_text(burns_by_output.get(d.name, [])) if iso else "",
+                "large_file_warning": _output_large_file_warning(d) if iso else "",
                 "burned_before": [
                     {"ts": h.get("ts"), "outcome": h.get("outcome"), "batch_name": h.get("batch_name"), "disc_serial": h.get("disc_serial")}
                     for h in burns_by_output.get(d.name, [])
@@ -8909,6 +8912,8 @@ async def burn_iso(
         job.emit(f"[warning] {mismatch}")
     if reburn:
         job.emit(f"[warning] {reburn}")
+    if not is_calibration and (large := _output_large_file_warning(iso_path.parent)):
+        job.emit(f"[warning] {large}")
     other_kind = "" if dummy else other_kind_note(slot_batch, iso_format)
     if other_kind:
         job.emit(f"[warning] {other_kind}")
@@ -12605,6 +12610,14 @@ def _save_mixtape_staging(doc: dict[str, Any]) -> dict[str, Any]:
         return doc
 
 
+def _output_large_file_warning(out_dir: Path) -> str:
+    """large_file_warning for the data disc Mixtape already in an ISO ("" for a DVD-Video or a movie disc: both have UDF)."""
+    manifest = _read_json_dict(out_dir / "mixtape.json")
+    if manifest.get("dvd_video") or bd_mixtape.movie_kind(manifest):
+        return ""
+    return large_file_warning(manifest.get("files") or [])
+
+
 def _mixtape_staging_payload(preset: str = "dvd-5-120mm") -> dict[str, Any]:
     doc = _load_mixtape_staging()
     hidden_problem = _hidden_problem(preset, doc)
@@ -12911,6 +12924,8 @@ def _apply_mixtape_check(
         note = f"2D Art fills the disc: the data ring replaces {part} of the artwork."
     elif _output_picture(out_dir) is None:
         note = "HoloBurn can't tell where this disc's picture lies, so it can't check the data ring against it."
+    if not spec.get("dvd_player") and not spec.get("bd_player") and (large := large_file_warning(spec.get("files") or [])):
+        note = f"{note} {large}" if note else large
     return {
         "reason": None, "note": note, "bands": spec["bands"], "iso_bytes": iso_path.stat().st_size,
         **({"bd_movie": spec["film"], "bd_kind": (kind := bd_mixtape.disc_kind(spec["preset"], PRESETS_DIR)),
@@ -14119,6 +14134,8 @@ async def api_get_output_mixtape(
     if not out["has_mixtape"]:
         return out
     out["mixtape"] = json.loads(mf.read_text(encoding="utf-8"))
+    if large := _output_large_file_warning(iso_p.parent):
+        out["large_file_warning"] = large
     if verify:
         kind = bd_mixtape.movie_kind(out["mixtape"])
         check_disc = (bd_mixtape.verify_movie, iso_p, kind) if kind else (verify_iso_with_xorriso, iso_p)

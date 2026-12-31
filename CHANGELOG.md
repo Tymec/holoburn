@@ -17,6 +17,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Added
 
+- **A warning for very large files.** On a Mixtape data disc, macOS only reads part of a file of 4 GiB or more, while Windows reads it fully. HoloBurn now says so on the Mixtape tab, in the build log, before a burn, and in the API and assistant answers. The disc itself is unchanged.
 - **Install with one command.** `curl -fsSL https://holoburn.com/install.sh | sh` on Linux and macOS, `irm https://holoburn.com/install.ps1 | iex` on Windows. It needs Docker, asks for the folder, the port, network access and the disc drive, and starts HoloBurn. Run it again to update.
 - `docker-compose.drive.yaml` adds a burner to `docker-compose.nodrive.yaml`, so the same commands start HoloBurn on every system. `docker-compose.yaml` is unchanged.
 - **Burn on a Windows PC or a Mac from HoloBurn (Experimental).** Docker on Windows and macOS cannot reach a disc drive. The new, optional burn helper is one file you download in Settings, Assistants & Worker, and start on the PC with the drive. **Burn** then writes the disc there, with the same questions, Burn PIN and batch log as before. It needs Python 3.9 or newer on that PC. It writes DVD-R, DVD+R, CD-R and BD-R (on a Mac, BD-R needs growisofs). It was tested with a simulated drive only (in virtual machines with Windows 11 and macOS 15, where a BD-R on the Mac was only refused, not burned), not with a real one yet.

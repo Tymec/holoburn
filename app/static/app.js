@@ -3652,6 +3652,9 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   if (burnWarn) {
     guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Burned before</strong>${escapeHtml(burnWarn)}</div>`;
   }
+  if (burnItemRow?.large_file_warning) {
+    guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Large file</strong>${escapeHtml(burnItemRow.large_file_warning)}</div>`;
+  }
   if (burnItemRow) guardrailWarn += `<div class="out-target burn-dialog-target">${outThumb(burnItemRow, "out-target-thumb")}<span class="out-target-text"><b>${escapeHtml(burnItemRow.name || isoName)}</b><span class="muted">${audio ? `${audio} · ` : ""}${escapeHtml(outKind(burnItemRow))} · ${fmtBytes(burnItemRow.size_bytes)}</span></span></div>`;
   const fields = { item_id: id, speed, engine, dummy: dummy ? "true" : "false", eject_after: eject ? "true" : "false" };
   const burn = await confirmBurn({
@@ -18357,7 +18360,8 @@ function toggleOpticalTurntable() {
       if (hid) hid.value = on ? "true" : "false";
       const chk = bar.querySelector("[data-mixtape-quick-toggle]");
       if (chk) chk.checked = on;
-      bar.classList.toggle("is-warning", on && !!fit.note);
+      const large = on && !cd && !bd ? lay?.large_file_warning : "";
+      bar.classList.toggle("is-warning", on && !!(fit.note || large));
       const sum = bar.querySelector("[data-mixtape-summary]");
       if (sum) {
         const dropped = conflict && mixtapeGenEnabled[key] && effN > 0;
@@ -18387,6 +18391,7 @@ function toggleOpticalTurntable() {
           sum.textContent = `Active · ${effN} file${effN === 1 ? "" : "s"}`;
         }
         if (on && fit.note) sum.textContent += ` · ${fit.note}`;
+        if (large) sum.textContent += ` · ${large}`;
       }
     });
   }
@@ -18781,6 +18786,12 @@ function toggleOpticalTurntable() {
       if (renamed) {
         renamed.textContent = renamedText(lay.renamed);
         renamed.classList.toggle("hidden", !lay.renamed?.length);
+      }
+      const large = $("#mixtape-large-file");
+      if (large) {
+        // A movie disc and a disc of music tracks have their own layouts, without this.
+        large.textContent = lay.large_file_warning || "";
+        large.classList.toggle("hidden", !lay.large_file_warning);
       }
     }
 
