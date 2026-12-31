@@ -467,7 +467,7 @@ def test_a_proxy_is_not_used_for_this_machine(box, tool):
         (box.tools / "wget").symlink_to(shutil.which("wget"))
     with Server(("127.0.0.1", 0), Proxy) as proxy:
         threading.Thread(target=proxy.serve_forever, daemon=True).start()
-        done = box.run("--yes", "--port", str(box.port), http_proxy=f"http://127.0.0.1:{proxy.server_port}")
+        done = box.run("--yes", "--port", str(box.port), http_proxy=f"http://127.0.0.1:{proxy.server_address[1]}")
         proxy.shutdown()
     assert done.returncode == 0, done.stderr
 
