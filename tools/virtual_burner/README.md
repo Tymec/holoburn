@@ -24,7 +24,8 @@ drive: "eject" and "load" only change a flag in the program.
    qm set VMID --args '-device qemu-xhci,id=burnusb -chardev socket,id=burnchr,host=127.0.0.1,port=4555,reconnect-ms=1000 -device usb-redir,chardev=burnchr,id=burner,bus=burnusb.0'
    ```
 
-   If a guest does not find the USB controller, use `usb-ehci` in place of `qemu-xhci`. QEMU older than 9.2 needs
+   For macOS use `usb-ehci` in place of `qemu-xhci`: with `qemu-xhci`, macOS 15 found the burner but listed no drive. Do the same
+   if a guest does not find the USB controller. macOS also ejects a blank disc while nobody is logged in on its screen. QEMU older than 9.2 needs
    `reconnect=1` in place of `reconnect-ms=1000`.
 5. Burn in the guest. Then judge the run on the node:
 
@@ -70,8 +71,9 @@ python -m pytest -q tests/test_virtual_burner.py
 
 QEMU 11.1.3 and a Linux 7.0 guest: growisofs 7.1 and xorriso 1.5.6 burned a 40 MB ISO on DVD-R, DVD+R and BD-R, and the
 guest read the same bytes back. `usb-ehci` was used for one DVD+R run, `qemu-xhci` for the rest. A Windows 11 guest
-(`qemu-xhci`) burned a 40 MB ISO on all three with HoloBurn's burn helper (`tools/burn_helper_vm_test.py`). Other Windows
-programs and macOS have not been tried yet.
+(`qemu-xhci`) burned a 40 MB ISO on all three with HoloBurn's burn helper (`tools/burn_helper_vm_test.py`). macOS 15.8.5
+(`usb-ehci`) burned a 20 MB ISO on DVD-R and DVD+R the same way, through Apple's `hdiutil`. Other Windows and macOS programs
+have not been tried yet.
 
 ## Limits
 

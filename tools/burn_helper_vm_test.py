@@ -1,18 +1,27 @@
 #!/usr/bin/env python3
-"""Test the burn helper on a Windows virtual machine with the virtual burner, in one command.
+"""Test the burn helper on a Windows or macOS virtual machine with the virtual burner, in one command.
 
     python tools/burn_helper_vm_test.py --node draco-pve --vm 120 --attach
+    python tools/burn_helper_vm_test.py --node draco-pve --vm 121 --attach --mac tester@192.168.33.51 \\
+        --mac-key /path/on/the/node/id_key --mac-password /path/on/the/node/password.txt
 
-Run it with a Python that has HoloBurn's packages (requirements.txt), on a machine the Windows VM can reach. It
+Run it with a Python that has HoloBurn's packages (requirements.txt), on a machine the VM can reach. It
 
 1. starts tools/virtual_burner on the Proxmox node over ssh, and with --attach plugs it into the VM (this RESTARTS the VM);
 2. starts a throwaway HoloBurn here, with an empty data folder, no drive and a Burn PIN;
-3. lets Windows download the paired helper from it, the way the page does, and starts that file;
-4. burns a small random ISO through /api/burn (first without the PIN, which must be refused);
-5. compares the virtual disc with the ISO on the node, prints PASS or FAIL per disc, and cleans up.
+3. lets the VM download the paired helper from it, the way the page does, and starts that file;
+4. burns a small ISO with random content through /api/burn (first without the PIN, which must be refused);
+5. reads the end of the burned disc back through the helper, compares the virtual disc with the ISO on the node, prints PASS or FAIL per disc, and cleans up.
 
-The VM needs the QEMU guest agent (the only way in that is used) and Python 3.9+ for all users: --install-python installs it.
+Windows needs the QEMU guest agent (the only way in that is used) and Python 3.9+ for all users: --install-python installs it.
 The guest agent runs as SYSTEM, so the "allow changes" prompt of a normal double-click is not part of this test.
+
+macOS needs SSH on (--mac user@address, --mac-key: a key file on the node) and Python 3.9+. Somebody must be logged in on its
+screen, because macOS ejects a blank disc when nobody is: --mac-password (a file on the node) types the password at the login
+screen, and is also used to shut the Mac down and for --install-python. The helper runs in a Terminal window there, from the
+Downloads folder. The first time, macOS asks if Terminal may use that folder: click Allow. A BD-R must be refused, with the
+disc untouched, when growisofs is not installed there.
+
 Without --attach the VM's settings are not touched: the burner must be in its `args` already (tools/virtual_burner/README.md).
 
 --rehearse runs the same steps on this machine alone, with a simulated guest: no ssh, no VM. It proves this script, the
@@ -44,8 +53,11 @@ PIN = "482915"
 NODE_DIR = "/var/tmp/holoburn-vm-test"
 GUEST_DIR = r"C:\holoburn-vm-test"
 PYTHON_URL = "https://www.python.org/ftp/python/3.13.5/python-3.13.5-amd64.exe"
-QEMU_ARGS = ("-device qemu-xhci,id=burnusb -chardev socket,id=burnchr,host=127.0.0.1,port={port},reconnect-ms=1000 "
+MAC_PYTHON_URL = "https://www.python.org/ftp/python/3.13.5/python-3.13.5-macos11.pkg"
+QEMU_ARGS = ("-device {usb},id=burnusb -chardev socket,id=burnchr,host=127.0.0.1,port={port},reconnect-ms=1000 "
              "-device usb-redir,chardev=burnchr,id=burner,bus=burnusb.0")
+KEY_NAMES = {"-": "minus", "_": "shift-minus", ".": "dot", ",": "comma", " ": "spc", "/": "slash", "=": "equal", "+": "shift-equal",
+             "!": "shift-1", "@": "shift-2", "#": "shift-3", "$": "shift-4", "%": "shift-5", "*": "shift-8"}
 RUN_REHEARSAL = r"""
 import sys
 sys.path[:0] = [sys.argv[2]]
@@ -155,6 +167,8 @@ class Burner:
 
 
 class WindowsGuest:
+    usb = "qemu-xhci"
+
     def __init__(self, node: Node, vm: int, drive: str):
         self.node, self.vm, self.drive = node, vm, drive
 
@@ -205,6 +219,93 @@ class WindowsGuest:
         self.ps("Get-CimInstance Win32_Process | Where-Object { $_.Name -match '^(cmd|py|python)' -and $_.CommandLine -match 'holoburn-burn-helper' } "
                 "| ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; "
                 f"Start-Sleep 1; if (Test-Path {GUEST_DIR}) {{ Remove-Item -Recurse -Force {GUEST_DIR} }}", check=False)
+
+
+class MacGuest:
+    usb = "usb-ehci"  # with qemu-xhci macOS loses the answers that are shorter than it asked for, and lists no drive
+
+    def __init__(self, node: Node, vm: int, login: str, key: str, password: str):
+        self.node, self.vm, self.password, self.growisofs = node, vm, password, False
+        self.ssh = (f"ssh -i {shlex.quote(key)} -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new "
+                    f"-o UserKnownHostsFile={NODE_DIR}/known_hosts {shlex.quote(login)}")
+
+    def sh(self, script: str, timeout: float = 60, check: bool = True) -> str:
+        return self.node.sh(f"{self.ssh} sh -s", stdin=script.encode(), timeout=timeout, check=check)
+
+    def sudo(self, command: str, timeout: float = 60) -> str:
+        if not self.password:
+            raise Failed(f"--mac-password is needed for: {command}")
+        return self.node.sh(f"{self.ssh} {shlex.quote('sudo -S -p \'\' ' + command)} < {shlex.quote(self.password)}", timeout=timeout)
+
+    def ready(self) -> bool:
+        return "up" in self.sh("echo up", 15)
+
+    def at_desktop(self) -> bool:
+        return self.sh("[ $(stat -f %u /dev/console) = $(id -u) ] && pgrep -qx Finder && echo yes; true").strip() == "yes"
+
+    def log_in(self) -> None:
+        if not self.password:
+            raise Failed("nobody is logged in on the Mac's screen, and macOS ejects blank discs then: log in there, or use --mac-password")
+        say("Typing the password at the Mac's login screen")
+        # Runs on the node, so the password never leaves it. The keys go in over stdin, not on a command line.
+        self.node.sh("python3 -", stdin=f"""
+import subprocess, time
+names = {KEY_NAMES!r}
+keys = ["shift-" + c.lower() if c.isupper() else names.get(c, c) for c in open({self.password!r}).read().rstrip("\\n")]
+p = subprocess.Popen(["qm", "monitor", "{self.vm}"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
+for k in keys + ["ret"]:
+    p.stdin.write("sendkey " + k + chr(10)); p.stdin.flush(); time.sleep(0.25)
+time.sleep(0.5); p.stdin.close(); p.wait(10)
+""".encode())
+
+    def prepare(self, install_python: bool) -> None:
+        say("macOS " + self.sh("sw_vers -productVersion; uname -m").replace("\n", " ").strip())
+        if not self.at_desktop():
+            for last in (False, False, True):  # SSH answers before the login screen takes keys, so the first try may get lost
+                time.sleep(10)
+                self.log_in()
+                try:
+                    wait("the Mac's desktop", 30, self.at_desktop, 3)
+                    break
+                except Failed:
+                    if last:
+                        raise
+        find = ("PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; p=$(command -v python3); "
+                "if [ \"$p\" != /usr/bin/python3 ] || xcode-select -p >/dev/null 2>&1; then echo $p; $p --version; fi; true")
+        have = self.sh(find)
+        if "Python 3" not in have:
+            if not install_python:
+                raise Failed("no Python in the Mac: run again with --install-python")
+            say("Installing Python from python.org in the Mac")
+            self.sh(f"curl -fsSLo /tmp/python.pkg {MAC_PYTHON_URL}", 300)
+            self.sudo("installer -pkg /tmp/python.pkg -target /", 300)
+            have = self.sh("rm -f /tmp/python.pkg; " + find)
+        say("Python in the Mac: " + (" ".join(have.split()) or "still not found"))
+        self.growisofs = "/" in self.sh("PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; command -v growisofs; true")
+        say("growisofs is installed: it burns the BD-R" if self.growisofs else "growisofs is not installed: a BD-R must be refused")
+
+    def start(self, server: str) -> None:
+        self.stop()
+        body = json.dumps({"os": "macos", "server_url": server})
+        # In a Terminal window, as a user does it. Over SSH alone macOS allows neither the Downloads folder nor a raw read.
+        self.sh(f"""mkdir -p ~/holoburn-vm-test && cd ~/holoburn-vm-test && cat > run.command <<'EOF'
+#!/bin/sh
+f=~/Downloads/holoburn-burn-helper.command
+{{ curl -fsS -X POST -H 'Content-Type: application/json' -d '{body}' -o "$f" {server}/api/burn-helper/pair && sh "$f"
+echo "ended: $?"; rm -f "$f"; }} 2>&1 | tee ~/holoburn-vm-test/helper.log
+EOF
+chmod +x run.command && open -a Terminal run.command""")
+
+    def log(self) -> str:
+        return self.sh("tail -60 ~/holoburn-vm-test/helper.log; drutil status", check=False)
+
+    def stop(self) -> None:
+        self.sh("pkill -f '[h]oloburn-burn-helper'; sleep 1; rm -rf ~/holoburn-vm-test", check=False)
+
+    def shut_down(self) -> None:
+        """macOS ignores the shutdown button of Proxmox."""
+        self.sudo("shutdown -h now")
+        wait("the Mac to shut down", 120, lambda: "stopped" in self.node.sh(f"qm status {self.vm}"), 2)
 
 
 class RehearsalGuest:
@@ -281,6 +382,24 @@ class HoloBurn:
                 self.proc.kill()
 
 
+def small_iso(megabytes: int) -> bytes:
+    """An empty ISO 9660 disc with random bytes behind it, so burning tools see a normal image."""
+    def both(n: int, size: int) -> bytes:
+        return n.to_bytes(size, "little") + n.to_bytes(size, "big")
+
+    def folder(name: bytes) -> bytes:
+        return bytes([34, 0]) + both(21, 4) + both(2048, 4) + bytes([126, 12, 31, 12, 0, 0, 0, 2, 0, 0]) + both(1, 2) + b"\x01" + name
+
+    data = bytearray(os.urandom(megabytes << 20))
+    pvd = (b"\x01CD001\x01\0" + b" " * 32 + b"VM_TEST".ljust(32) + bytes(8) + both(len(data) // 2048, 4) + bytes(32) + both(1, 2) + both(1, 2)
+           + both(2048, 2) + both(10, 4) + (19).to_bytes(4, "little") + bytes(4) + (20).to_bytes(4, "big") + bytes(4) + folder(b"\0")
+           + b" " * 623 + (b"0" * 16 + b"\0") * 4 + b"\x01")
+    front = {16: pvd, 17: b"\xffCD001\x01", 19: b"\x01\0" + (21).to_bytes(4, "little") + b"\x01\0\0\0",
+             20: b"\x01\0" + (21).to_bytes(4, "big") + b"\0\x01\0\0", 21: folder(b"\0") + folder(b"\x01")}
+    data[: 22 * 2048] = b"".join(front.get(n, b"").ljust(2048, b"\0") for n in range(22))
+    return bytes(data)
+
+
 def burn_one(app: HoloBurn, burner: Burner, guest, disc: str, megabytes: int, speed: int) -> bool:
     say(f"── {disc}: a blank disc in the virtual burner")
     burner.start(disc)
@@ -295,8 +414,9 @@ def burn_one(app: HoloBurn, burner: Burner, guest, disc: str, megabytes: int, sp
     folder = app.folder / "data" / "outputs" / item
     folder.mkdir()
     iso = folder / "disc.iso"
-    iso.write_bytes(os.urandom(megabytes << 20))
+    iso.write_bytes(small_iso(megabytes))
     media = "bdr" if disc == "bd-r" else "dvd"
+    refuse = disc == "bd-r" and isinstance(guest, MacGuest) and not guest.growisofs
     (folder / "meta.json").write_text(json.dumps({"media_type": media, "disc_media": media}))
     form = f"item_id={item}&speed={speed}&eject_after=false"
     code, text = app.call("/api/burn", form.encode(), "application/x-www-form-urlencoded", raw=True)
@@ -306,9 +426,23 @@ def burn_one(app: HoloBurn, burner: Burner, guest, disc: str, megabytes: int, sp
     job = app.call("/api/burn", f"{form}&burn_pin={PIN}".encode(), "application/x-www-form-urlencoded")
     done = wait("the burn", 1800, lambda: (lambda j: j if j["over"] else None)(app.call(f"/api/jobs/{job['id']}")))
     print("\n".join("    " + line for line in done["logs"][-12:]))
+    if refuse:
+        blank_still = json.loads(burner.node.sh(f"cat {burner.dir}/run-{disc}/state.json"))["disc"]
+        good = done["status"] != "done" and "needs growisofs" in "\n".join(done["logs"]) and blank_still["host_sectors"] == 0
+        say(f"{'PASS' if good else 'FAIL'}: {disc} (refused before writing: {good}, the disc is {blank_still['status']})")
+        iso.unlink()
+        return good
     report = burner.check(disc, iso, speed)
     print("\n".join("    " + line for line in report.strip().splitlines()))
     good = done["status"] == "done" and report.strip().endswith("exit=0")
+    if good:  # nothing stamped this image, so a disc that can be read has no HoloBurn ID
+        answer = {}
+        try:
+            wait("the burned disc to be readable", 40, lambda: answer.update(app.call("/api/drive/disc-id")) or answer["status"] == "not_stamped")
+            say("The burned disc can be read back")
+        except Failed as e:
+            good = False
+            say(f"{e}: {answer.get('status')}, {answer.get('message')}")
     if not good:
         print(burner.story(disc))
     say(f"{'PASS' if good else 'FAIL'}: {disc} (job {done['status']})")
@@ -326,7 +460,7 @@ def my_address(node: str) -> str:
         return s.getsockname()[0]
 
 
-def attach(node: Node, vm: int, port: int):
+def attach(node: Node, vm: int, port: int, guest):
     """Plugs the burner into the VM and restarts it. Returns what puts the old settings back."""
     config = node.sh(f"qm config {vm}")
     old = next((x[5:].strip() for x in config.splitlines() if x.startswith("args:")), "")
@@ -335,11 +469,14 @@ def attach(node: Node, vm: int, port: int):
         say("The burner is in the VM's args already")
         undo = ""
     else:
-        node.sh(f"qm set {vm} --args {shlex.quote((old + ' ' + QEMU_ARGS.format(port=port)).strip())}")
+        node.sh(f"qm set {vm} --args {shlex.quote((old + ' ' + QEMU_ARGS.format(port=port, usb=guest.usb)).strip())}")
     try:
         running = "running" in node.sh(f"qm status {vm}")
         if undo or not running:
             say(f"{'Restarting' if running else 'Starting'} VM {vm} with the burner")
+            if running and isinstance(guest, MacGuest):
+                guest.shut_down()
+                running = False
             node.sh(f"qm {'reboot' if running else 'start'} {vm}", timeout=400)
     except Failed:
         if undo:
@@ -351,9 +488,12 @@ def attach(node: Node, vm: int, port: int):
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--node", help="ssh target of the Proxmox node (root)")
-    p.add_argument("--vm", type=int, help="VMID of the Windows VM")
+    p.add_argument("--vm", type=int, help="VMID of the VM")
     p.add_argument("--attach", action="store_true", help="put the burner in the VM's args and restart the VM, and restore the args at the end")
     p.add_argument("--install-python", action="store_true", help="install Python in the VM if it has none")
+    p.add_argument("--mac", metavar="USER@ADDRESS", default="", help="the VM is a Mac, reached over SSH from the node")
+    p.add_argument("--mac-key", default="", help="SSH key file for the Mac, on the node")
+    p.add_argument("--mac-password", default="", help="file on the node with the Mac user's password")
     p.add_argument("--discs", default="dvd-r,dvd+r,bd-r")
     p.add_argument("--mb", type=int, default=40, help="size of the ISO")
     p.add_argument("--speed", type=int, default=4)
@@ -365,6 +505,8 @@ def main() -> int:
     a = p.parse_args()
     if not a.rehearse and not (a.node and a.vm):
         p.error("--node and --vm are needed (or --rehearse)")
+    if a.mac and not a.mac_key:
+        p.error("--mac needs --mac-key")
     discs = [d.strip() for d in a.discs.split(",") if d.strip()]
     if bad := [d for d in discs if d not in ("dvd-r", "dvd+r", "bd-r")]:
         p.error(f"unknown disc: {', '.join(bad)}")
@@ -376,7 +518,7 @@ def main() -> int:
         host = "127.0.0.1"
     else:
         node = Node(a.node, NODE_DIR)
-        guest = WindowsGuest(node, a.vm, a.drive)
+        guest = MacGuest(node, a.vm, a.mac, a.mac_key, a.mac_password) if a.mac else WindowsGuest(node, a.vm, a.drive)
         host = a.host or my_address(a.node)
     burner, app = Burner(node, a.burner_port), HoloBurn(work, a.port, host)
     undo, good, touched, disc = "", {}, False, discs[0]
@@ -387,7 +529,7 @@ def main() -> int:
         burner.install()
         burner.start(discs[0])
         if a.attach and not a.rehearse:
-            undo = attach(node, a.vm, a.burner_port)
+            undo = attach(node, a.vm, a.burner_port, guest)
         wait("the guest", 300, guest.ready, 5)
         guest.prepare(a.install_python)
         touched = True
@@ -421,7 +563,7 @@ def main() -> int:
         shutil.rmtree(work, ignore_errors=True)
     passed = len(good) == len(discs) and all(good.values())
     say(f"RESULT: {'PASS' if passed else 'FAIL'} " + ", ".join(f"{d} {'pass' if good.get(d) else 'FAIL'}" for d in discs)
-        + (" (a rehearsal: Windows was not tested)" if a.rehearse else f". The runs are in {a.node}:{NODE_DIR}"))
+        + (" (a rehearsal: no Windows or macOS was tested)" if a.rehearse else f". The runs are in {a.node}:{NODE_DIR}"))
     return 0 if passed else 1
 
 

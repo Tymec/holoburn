@@ -249,11 +249,79 @@ def test_drutil_status_is_read():
     assert hh.parse_drutil(" Vendor   Product  Rev\n A  B  1\n\n   Type: No Media Inserted\n")["disc"] is False
 
 
+# What macOS 15.8.5 printed for the virtual burner.
+DRUTIL_15 = """ Vendor   Product           Rev 
+ HOLOBURN VIRTUAL BURNER    1.00
+
+           Type: DVD-R                Name: /dev/disk3
+   Write Speeds: 2x, 4x, 6x, 8x
+   Overwritable:  510:46:46         blocks:  2298496 /   4.71GB /   4.38GiB
+     Space Free:  510:46:46         blocks:  2298496 /   4.71GB /   4.38GiB
+     Space Used:   00:00:00         blocks:        0 /   0.00MB /   0.00MiB
+    Writability: appendable, blank, overwritable
+      Book Type: DVD-R (v5)
+       Media ID: MCC 03RG20
+"""
+
+
+def test_drutil_of_macos_15_is_read():
+    info = hh.parse_drutil(DRUTIL_15)
+    assert (info["model"], info["revision"], info["profile"], info["status"]) == ("HOLOBURN VIRTUAL BURNER", "1.00", 0x11, "blank")
+    assert (info["free"], info["node"], len(info["speeds"])) == (2298496, "/dev/disk3", 4)
+
+
+def test_a_mac_without_growisofs_refuses_a_bdr_before_the_copy(monkeypatch, tmp_path):
+    drive = hh.MacDrive()
+    monkeypatch.setattr(hh, "growisofs_path", lambda: "")
+    monkeypatch.setattr(hh, "check_disc", lambda *_a: None)
+    monkeypatch.setattr(drive, "info", lambda: {"node": "/dev/disk4"})
+    monkeypatch.setattr(hh, "fetch_image", lambda *_a: pytest.fail("25 GB were copied for nothing"))
+    sent = []
+
+    class FakeServer:
+        def call(self, name, message, timeout=30.0):
+            sent.append(message)
+            return {}
+
+    helper = hh.Helper(FakeServer(), lambda: drive, str(tmp_path))
+    assert helper.burn("1", {"media": "bdr", "speed": 4, "size": 4096}) == 1
+    assert "MacPorts" in str(sent) and "Nothing was written" in str(sent)
+
+
+def test_hdiutil_output_becomes_a_tidy_log(monkeypatch, tmp_path):
+    iso = tmp_path / "x.iso"
+    iso.write_bytes(bytes(2048 * 100))
+    tool = tmp_path / "hdiutil"
+    tool.write_text("#!/bin/sh\nprintf 'MESSAGE:Writing track\\nPERCENT:-1.0\\nPERCENT:50.0\\nPERCENT:50.0\\nMESSAGE:Closing track\\nPERCENT:100.0\\n'\n")
+    tool.chmod(0o755)
+    drive = hh.MacDrive()
+    monkeypatch.setattr(drive, "info", lambda: {})
+    monkeypatch.setattr(hh, "check_disc", lambda *_a: None)
+    monkeypatch.setattr(hh, "mac_burn_command", lambda *_a: [str(tool)])
+    log = []
+    drive.burn(str(iso), "dvd", 4, log.append, lambda: False, lambda: None)
+    assert log[1:] == ["Writing track", "102400/204800 ( 50.0%)", "Closing track", "204800/204800 (100.0%)"]
+
+
+def test_a_new_python_on_a_mac_uses_the_certificates_of_macos(monkeypatch, tmp_path):
+    asked = []
+    known = hh.ssl.get_default_verify_paths()
+    monkeypatch.setattr(hh.ssl, "create_default_context", lambda cafile=None: asked.append(cafile))
+    apple = tmp_path / "cert.pem"
+    apple.write_text("")
+    monkeypatch.setattr(hh.sys, "platform", "darwin")
+    monkeypatch.setattr(hh.ssl, "get_default_verify_paths", lambda: known._replace(cafile=None, capath=None))
+    hh.trusted_roots(str(apple))
+    monkeypatch.setattr(hh.ssl, "get_default_verify_paths", lambda: known._replace(cafile="/some/list.pem"))
+    hh.trusted_roots(str(apple))
+    assert asked == [str(apple), None]
+
+
 def test_the_mac_burn_commands():
     info = {"node": "/dev/disk4"}
-    dvd = hh.mac_burn_command(info, "/t/x.iso", "dvd", 4, "/opt/homebrew/bin/growisofs")
-    assert dvd[0].endswith("growisofs") and dvd[-1] == "/dev/disk4=/t/x.iso"
-    assert "-use-the-force-luke=spare:none" in hh.mac_burn_command(info, "/t/x.iso", "bdr", 4, "/x/growisofs")
+    bdr = hh.mac_burn_command(info, "/t/x.iso", "bdr", 4, "/x/growisofs")
+    assert bdr[0] == "/x/growisofs" and bdr[-1] == "/dev/disk4=/t/x.iso" and "-use-the-force-luke=spare:none" in bdr
+    assert hh.mac_burn_command(info, "/t/x.iso", "dvd", 4, "/x/growisofs")[0] == "hdiutil"  # what was tested on a Mac
     assert hh.mac_burn_command(info, "/t/x.iso", "dvd", 4, "")[0] == "hdiutil"
     assert hh.mac_burn_command(info, "/t/x.iso", "cd", 8, "/x/growisofs")[0] == "hdiutil"
     with pytest.raises(hh.Refused, match="growisofs"):

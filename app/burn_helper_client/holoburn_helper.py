@@ -1,7 +1,7 @@
 """HoloBurn burn helper: burns the discs of one HoloBurn server on this Windows or macOS PC.
 
 HoloBurn runs in Docker, and Docker on Windows and macOS cannot reach a disc drive. This program runs next to the drive.
-It asks the paired server for work (nothing listens on this PC), and it burns only what the owner confirmed there.
+It asks the paired server for work (nothing listens on this computer), and it burns only what the owner confirmed there.
 
 It needs Python 3.9 or newer and nothing else. The server hands it out as one file, already paired (app/burn_helper.py).
 
@@ -21,6 +21,7 @@ import platform
 import re
 import secrets
 import shutil
+import ssl
 import struct
 import subprocess
 import sys
@@ -365,7 +366,7 @@ class Mmc:
             count = min(CHUNK_SECTORS, padded - lba)
             data = image.read(min(count, max(sectors - lba, 0)) * SECTOR)
             if len(data) != min(count, max(sectors - lba, 0)) * SECTOR:
-                raise HelperError("the copy of the image on this PC ended too early")
+                raise HelperError("the copy of the image on this computer ended too early")
             data += bytes(count * SECTOR - len(data))
             if profile == BD_R:  # streaming: no pauses to check what was written
                 cdb = struct.pack(">BBIIBB", 0xAA, 0, lba, count, 0x80, 0)
@@ -433,6 +434,9 @@ class MmcDrive:
     def __init__(self, device: str, connect: Callable[[bool], Tuple[Transport, Callable[[], None]]]):
         self.device = device
         self.connect = connect
+
+    def check_tools(self, info: Dict[str, Any], media: str) -> None:
+        """Nothing to look for: this program writes the disc itself."""
 
     def _with(self, work: Callable[[Mmc], Any], exclusive: bool = False) -> Any:
         send, close = self.connect(exclusive)
@@ -663,27 +667,30 @@ def parse_drutil(text: str) -> Dict[str, Any]:
 
 
 def growisofs_path() -> str:
-    for p in (shutil.which("growisofs"), "/opt/homebrew/bin/growisofs", "/usr/local/bin/growisofs"):
+    for p in (shutil.which("growisofs"), "/opt/homebrew/bin/growisofs", "/usr/local/bin/growisofs", "/opt/local/bin/growisofs"):
         if p and os.path.exists(p):
             return p
     return ""
 
 
 def mac_burn_command(info: Dict[str, Any], path: str, media: str, speed: int, growisofs: str) -> List[str]:
-    if media != "cd" and growisofs and info.get("node"):
-        spare = ["-use-the-force-luke=spare:none"] if media == "bdr" else []
-        return [growisofs, *spare, "-use-the-force-luke=notray", "-use-the-force-luke=tty", "-dvd-compat", f"-speed={speed}",
+    if media == "bdr" and growisofs and info.get("node"):
+        return [growisofs, "-use-the-force-luke=spare:none", "-use-the-force-luke=notray", "-use-the-force-luke=tty", "-dvd-compat", f"-speed={speed}",
                 "-Z", f"{info['node']}={path}"]
     if media == "bdr":
         raise Refused("Cannot start writing: a BD-R needs growisofs on a Mac, because Apple's tools may add spare areas that shift "
-                      "the picture. Install Homebrew, run: brew install dvd+rw-tools. Nothing was written.")
+                      "the picture. Get it with Homebrew (brew install dvd+rw-tools), or on an Intel Mac with MacPorts "
+                      "(sudo port install dvdrw-tools), then burn again. Nothing was written.")
     return ["hdiutil", "burn", "-noaddpmap", "-nooptimizeimage", "-noverifyburn", "-noeject", "-puppetstrings", "-speed", str(speed), path]
 
 
 class MacDrive:
-    """The Mac's first burner, through Apple's drutil and hdiutil (and growisofs when it is installed)."""
+    """The Mac's first burner, through Apple's drutil and hdiutil (and growisofs for a BD-R)."""
 
     device = "disc drive"
+
+    def check_tools(self, info: Dict[str, Any], media: str) -> None:
+        mac_burn_command(info, "", media, 1, growisofs_path())
 
     def info(self) -> Dict[str, Any]:
         code, text = run_tool(["drutil", "status"])
@@ -735,7 +742,7 @@ class MacDrive:
         go()
         emit(f"Starting write at speed {speed}x with {os.path.basename(cmd[0])}")
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        done = threading.Event()
+        done, last = threading.Event(), 0.0
 
         def watch() -> None:
             while not done.wait(0.5):
@@ -751,10 +758,11 @@ class MacDrive:
                 m = re.match(r"PERCENT:([\d.]+)", line)
                 if m:
                     share = min(float(m.group(1)), 100.0)
-                    if share > 0:
+                    if share > last:
+                        last = share
                         emit(f"{max(1, int(sectors * share / 100)) * SECTOR}/{sectors * SECTOR} ({share:5.1f}%)")
                 elif line and not line.startswith("PERCENT:"):
-                    emit(line)
+                    emit(line[8:] if line.startswith("MESSAGE:") else line)
             code = proc.wait()
         finally:
             done.set()
@@ -797,9 +805,19 @@ def sign(key: str, what: str, path: str, session: str, number: str, body: bytes)
     return hmac.new(key.encode("ascii"), text.encode("ascii"), hashlib.sha256).hexdigest()
 
 
+def trusted_roots(apple: str = "/etc/ssl/cert.pem") -> ssl.SSLContext:
+    """Python from python.org knows no certificate authorities on a Mac until an extra script ran: use macOS's own list then."""
+    known = ssl.get_default_verify_paths()
+    missing = sys.platform == "darwin" and not known.cafile and not known.capath and os.path.exists(apple)
+    return ssl.create_default_context(cafile=apple if missing else None)
+
+
 def urllib_post(url: str, body: bytes, headers: Dict[str, str], timeout: float) -> Tuple[int, Dict[str, str], bytes]:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    handlers: List[Any] = [urllib.request.ProxyHandler({})]
+    if url.startswith("https:"):
+        handlers.append(urllib.request.HTTPSHandler(context=trusted_roots()))
+    opener = urllib.request.build_opener(*handlers)
     try:
         with opener.open(request, timeout=timeout) as r:
             return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
@@ -936,15 +954,15 @@ class Reporter:
 
 
 def fetch_image(server: Server, command: str, size: int, folder: str, reporter: Reporter) -> str:
-    """Copy the whole image to this PC first: a slow network must not spoil a disc."""
+    """Copy the whole image to this computer first: a slow network must not spoil a disc."""
     os.makedirs(folder, exist_ok=True)
     if shutil.disk_usage(folder).free < size + 200 * 1024 * 1024:
-        raise Refused(f"Cannot start writing: this PC needs {size / 1e9:.1f} GB of free space in {folder} for the image. Nothing was written.")
+        raise Refused(f"Cannot start writing: this computer needs {size / 1e9:.1f} GB of free space in {folder} for the image. Nothing was written.")
     fd, path = tempfile.mkstemp(prefix="holoburn-", suffix=".iso", dir=folder)
     try:
         with os.fdopen(fd, "wb") as f:
             at, shown, fails = 0, time.monotonic(), 0
-            reporter.emit(f"Copying the image to this PC ({size / 1e9:.2f} GB)")
+            reporter.emit(f"Copying the image to this computer ({size / 1e9:.2f} GB)")
             while at < size:
                 if reporter.cancel or reporter.lost:
                     raise Refused("Cannot start writing: the burn was cancelled. Nothing was written.")
@@ -955,7 +973,7 @@ def fetch_image(server: Server, command: str, size: int, folder: str, reporter: 
                 except Offline as e:
                     fails += 1
                     if fails > 30:
-                        raise Refused(f"Cannot start writing: the image could not be copied to this PC ({e}). Nothing was written.")
+                        raise Refused(f"Cannot start writing: the image could not be copied to this computer ({e}). Nothing was written.")
                     time.sleep(min(fails, 5))
                     continue
                 except (NewSession, NotPaired, Replaced):
@@ -965,7 +983,7 @@ def fetch_image(server: Server, command: str, size: int, folder: str, reporter: 
                 at += len(part)
                 if time.monotonic() - shown > 5:
                     shown = time.monotonic()
-                    reporter.emit(f"Copying the image to this PC: {100 * at // size}%")
+                    reporter.emit(f"Copying the image to this computer: {100 * at // size}%")
         if os.path.getsize(path) != size:
             raise Refused("Cannot start writing: the copy of the image is not complete. Nothing was written.")
         return path
@@ -1030,7 +1048,7 @@ class Helper:
         if self.drive is None:
             self.look()
         if self.drive is None:
-            raise HelperError("No disc drive that can burn was found on this PC.")
+            raise HelperError("No disc drive that can burn was found on this computer.")
         if kind == "info":
             info = self.drive.info()
             self.model = info.get("model") or ""
@@ -1063,8 +1081,10 @@ class Helper:
             if self.drive is None:
                 self.look()
             if self.drive is None:
-                raise Refused("Cannot open drive: no disc drive was found on this PC. Nothing was written.")
-            check_disc(self.drive.info(), media, size // SECTOR)  # before the long copy; burn() asks once more
+                raise Refused("Cannot open drive: no disc drive was found on this computer. Nothing was written.")
+            info = self.drive.info()  # all checks run before the long copy; burn() asks once more
+            check_disc(info, media, size // SECTOR)
+            self.drive.check_tools(info, media)
             path = fetch_image(self.server, command, size, self.folder, reporter)
             self.drive.burn(path, media, speed, reporter.emit, lambda: reporter.cancel, reporter.go)
             reporter.emit("The disc is finished.")

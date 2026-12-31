@@ -4,7 +4,7 @@ Docker on Windows and macOS can't reach a disc drive. The burn helper is a small
 
 It is optional. You don't need it to design discs, to [download ISOs and burn them with another program](Burning-and-Viewing.md#burn-on-another-computer), or when HoloBurn runs on Linux with its own drive.
 
-> **It has not been tried on a real drive yet.** On Windows it burned correct discs in a Windows 11 virtual machine with a simulated drive. The macOS part has not run on a Mac at all. Use a cheap blank first, and please [tell us how it went](https://github.com/Tymec/holoburn/issues).
+> **It has not been tried on a real drive yet.** It burned correct discs in virtual machines with a simulated drive: DVD-R, DVD+R and BD-R on Windows 11, and DVD-R and DVD+R on macOS 15 (Intel). Use a cheap blank first, and please [tell us how it went](https://github.com/Tymec/holoburn/issues).
 
 ## Set it up
 
@@ -14,7 +14,7 @@ You need Python 3.9 or newer on the computer with the drive. If it is missing, t
 2. Go to **Settings > Assistants & Worker**, find **Burn Helper**, and download the file for your system.
 3. Start it on the computer with the drive:
    - **Windows:** double-click `holoburn-burn-helper.cmd`. Windows may warn about a downloaded file: choose **More info** and **Run anyway**, or **Run**. Then allow it to make changes, because Windows lets only an administrator send burn commands to a drive.
-   - **macOS:** open Terminal and run `sh ~/Downloads/holoburn-burn-helper.command`
+   - **macOS:** open Terminal and run `sh ~/Downloads/holoburn-burn-helper.command`. macOS asks if Terminal may use your Downloads folder, and later, when HoloBurn reads a burned disc, files on a removable volume. Click **Allow** both times.
 4. The card in Settings now says **Connected**. Leave the helper's window open while you burn.
 
 The next time, only start the same file again. There is nothing to install or type in.
@@ -27,17 +27,19 @@ The helper first copies the image to its own computer, so that a slow network ca
 
 Don't close the window, and don't let the computer sleep, during a burn.
 
+When you put in a blank disc, macOS asks what to do with it: click **Ignore**. Stay logged in on the Mac: at the login screen macOS ejects blank discs.
+
 ## What it can write
 
 | Disc | Windows | macOS |
 |---|---|---|
 | DVD-R, DVD+R | Yes | Yes |
 | CD-R (picture or data) | Yes | Yes |
-| BD-R 25 GB | Yes | Only with growisofs (`brew install dvd+rw-tools`) |
+| BD-R 25 GB | Yes | Only with growisofs, see below |
 | Rewritable discs, dual layer discs | No | No |
 | Music CDs, calibration discs | No | No |
 
-A BD-R for HoloBurn must be written without spare areas, or the picture moves. Apple's own tools can't promise that, so without growisofs the helper refuses a BD-R before it writes anything.
+A BD-R for HoloBurn must be written without spare areas, or the picture moves. Apple's own tools can't promise that, so without growisofs the helper refuses a BD-R before it writes anything. To get growisofs, install [Homebrew](https://brew.sh) and run `brew install dvd+rw-tools`. Homebrew can't be installed on Intel Macs any more: there, use [MacPorts](https://www.macports.org) and run `sudo port install dvdrw-tools`.
 
 [Calibration](Calibration.md) needs a drive connected to the HoloBurn server itself, on Linux.
 
@@ -59,4 +61,4 @@ A BD-R for HoloBurn must be written without spare areas, or the picture moves. A
 
 ## How it was tested
 
-Automatic tests run the whole way from the **Burn** button to a simulated drive, and compare every byte of the disc with the image: DVD-R, DVD+R and BD-R. The same three also passed in a Windows 11 virtual machine with a small image. That test starts the helper with administrator rights already, so the Windows permission question after a double-click is not tested. For CD-R only the commands were checked, because the simulated drive has no CDs. For macOS only the commands that start Apple's tools and growisofs were checked.
+Automatic tests run the whole way from the **Burn** button to a simulated drive, and compare every byte of the disc with the image: DVD-R, DVD+R and BD-R. The same three also passed in a Windows 11 virtual machine with a small image. That test starts the helper with administrator rights already, so the Windows permission question after a double-click is not tested. For CD-R only the commands were checked, because the simulated drive has no CDs. On macOS 15.8.5 in a virtual machine (Intel) DVD-R and DVD+R passed with Apple's tools, started in Terminal from the Downloads folder, and a BD-R was refused with the disc untouched. Burning with growisofs on a Mac and Macs with Apple silicon were not tested.
