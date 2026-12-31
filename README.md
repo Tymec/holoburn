@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#quick-start"><b>Quick start</b></a> ·
+  <a href="#install"><b>Install</b></a> ·
   <a href="https://github.com/Tymec/holoburn/wiki">Guide</a> ·
   <a href="https://github.com/Tymec/holoburn/wiki/Supported-Drives">Supported drives</a> ·
   <a href="https://holoburn.com">holoburn.com</a>
@@ -33,9 +33,56 @@
 
 Give HoloBurn a 3D model, a photo or a short animation and burn the disc it makes. Hold the disc under one small light and the picture appears on its surface. 3D holograms change as you move your head, with no glasses.
 
-You run it in Docker on your own Linux machine and use it from a browser.
+You run it in Docker on your own machine and use it from a browser. Burning from HoloBurn needs Linux.
 
 For sharp discs you calibrate once per spindle (each new stack or box of blanks). Setup costs one blank disc per spindle, not one per burn. On Windows and macOS you skip this and use a built-in preset.
+
+## Install
+
+**You need Docker first**, installed and running: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows and macOS, [Docker Engine with Compose](https://docs.docker.com/engine/install/) on Linux.
+
+Linux and macOS:
+
+```sh
+curl -fsSL https://holoburn.com/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://holoburn.com/install.ps1 | iex
+```
+
+The script asks where to put HoloBurn, which port to use, whether other devices on your network may open it and, on Linux, whether to use your disc drive. Then it starts HoloBurn and prints the address. Run it again to update. You can read it first: [install.sh](install.sh), [install.ps1](install.ps1). From cmd, use `powershell -c "irm https://holoburn.com/install.ps1 | iex"`.
+
+### Other ways to install
+
+**Just look around** (nothing to set up, no burner needed):
+
+```bash
+docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holoburn
+```
+
+Open <http://localhost:8765>, pick **Sample Torus Knot** in the **Asset Library** and press **Load in 3D Hologram**. Then press **LED** on the preview to see the disc under a light. You can build the disc image too, just not burn it. Press Ctrl+C to stop it before you install, or port 8765 stays taken.
+
+**Docker Compose by hand.** The same commands work on every system (in Windows PowerShell type `curl.exe`, and run them one line at a time):
+
+```bash
+mkdir holoburn
+cd holoburn
+curl -o docker-compose.yaml https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
+docker compose up -d
+```
+
+For a burner on Linux, also get the drive file before the last line:
+
+```bash
+curl -o docker-compose.override.yaml https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.drive.yaml
+```
+
+It expects the burner at `/dev/sr0`. The container won't start if it isn't there, so change the name in that file if yours differs. Your work is saved in `./data`. An older setup with the single [docker-compose.yaml](docker-compose.yaml), which already includes the drive, keeps working as it is.
+
+To build the image yourself, see the [install guide](https://github.com/Tymec/holoburn/wiki/Getting-Started#build-it-yourself).
 
 ## What you can make
 
@@ -110,64 +157,14 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 
 ## What you need
 
-- **A Linux machine with Docker**, x86-64 or ARM64, to burn from HoloBurn. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space (a CD image about 0.7 GB).
+- **Docker**, on x86-64 or ARM64. To burn from HoloBurn you need a Linux machine. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space (a CD image about 0.7 GB).
 - **A disc burner.** The Pioneer BDR-UD03 is fully confirmed, two LG drives are reported working, and the Samsung SE-208DB does not work. [See the list](https://github.com/Tymec/holoburn/wiki/Supported-Drives); others may well work.
 - **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported too. CD-R and CD-RW are supported for 2D pictures (2D art, zoetropes and Mixtape). 3D holograms and tilt discs need a DVD or Blu-ray, because the 1.6 µm track of a CD is too coarse for them.
 - **One small bare light**, such as a phone flashlight, and a dark room.
 
-## Quick start
+## Your first disc
 
-### Look around first, no burner needed
-
-```bash
-docker run --rm -p 127.0.0.1:8765:8765 -v holoburn-try:/data ghcr.io/tymec/holoburn
-```
-
-Open <http://localhost:8765>, pick **Sample Torus Knot** in the **Asset Library** and press **Load in 3D Hologram**. Then press **LED** on the preview to see the disc under a light. You can build the disc image too, just not burn it.
-
-Press Ctrl+C in the terminal to stop it before you do a real install below. If you don't, port 8765 stays taken and the install fails.
-
-### Design on Windows or macOS
-
-The container can't reach a disc drive on Windows or macOS, so build the disc image there and burn it with another program. That also means calibration and the **Burn** button in HoloBurn don't work there. On Windows, pick the built-in preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R (or **Standard 12 cm single-layer DVD** for other discs), skip **Calibrate**, and burn the downloaded ISO yourself. The [first disc](https://github.com/Tymec/holoburn/wiki/First-Disc) page has the steps.
-
-1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). On Windows it needs WSL2 and virtualization turned on in the BIOS. The installer sets up WSL2 for you. Restart if it asks.
-2. Start Docker Desktop and wait until it says it is running. Do this before the next step, every time you restart your PC. If you see `Cannot connect to the Docker daemon` or `error during connect`, Docker Desktop is not running yet.
-3. Open a terminal and run the commands for your system. On Windows use PowerShell 7 (`pwsh`) or cmd. Older Windows PowerShell 5.1 does not understand `&&`, and `curl` there is a different command, so use `curl.exe`.
-
-Windows (PowerShell 7 or cmd):
-
-```powershell
-mkdir holoburn; cd holoburn
-curl.exe -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
-docker compose -f docker-compose.nodrive.yaml up -d
-```
-
-macOS (Terminal):
-
-```bash
-mkdir holoburn && cd holoburn
-curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
-docker compose -f docker-compose.nodrive.yaml up -d
-```
-
-In cmd, type `mkdir holoburn` and `cd holoburn` on two lines instead of one line with `;`.
-
-Open <http://localhost:8765>, make your disc, then open the **ISOs & Burn** tab and press **Download**. The ISO is about 4.7 GB for a DVD (about 0.7 GB for a CD). [Burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) with another program. The same file works on a Linux machine without a drive.
-
-### Set it up with your burner
-
-This is for Linux. If the trial container is still running, stop it with Ctrl+C first.
-
-```bash
-mkdir holoburn && cd holoburn
-curl -O https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.yaml
-docker compose up -d
-```
-
-The [compose file](docker-compose.yaml) expects the burner at `/dev/sr0`, and the container won't start if it isn't there. If yours has another name, change every `/dev/sr0` in the file. Your work is saved in `./data`.
-
-Then open <http://localhost:8765>. The [first disc](https://github.com/Tymec/holoburn/wiki/First-Disc) walks you through one disc from start to burn. After that:
+Open <http://localhost:8765>. The [first disc](https://github.com/Tymec/holoburn/wiki/First-Disc) walks you through one disc from start to burn. After that:
 
 1. [Calibrate](https://github.com/Tymec/holoburn/wiki/Calibration) for your discs. It uses up one blank per spindle, not one per burn. You can also start with a built-in preset.
 2. [Make a disc](https://github.com/Tymec/holoburn/wiki/Making-a-Disc).
@@ -176,7 +173,11 @@ Then open <http://localhost:8765>. The [first disc](https://github.com/Tymec/hol
 Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshooting).
 
 > [!WARNING]
-> **HoloBurn has no login until you set one.** Until then, anyone who can open the page can burn discs and delete your work. Set a site password, and a Burn PIN if you like, in **Settings > Security**. The compose file opens port 8765 to your whole network. To keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md) and the [Security](https://github.com/Tymec/holoburn/wiki/Security) page.
+> **HoloBurn has no login until you set one.** Until then, anyone who can open the page can burn discs and delete your work. Set a site password, and a Burn PIN if you like, in **Settings > Security**. The install script keeps HoloBurn to the machine it runs on unless you say otherwise. The compose files open port 8765 to your whole network; to keep it to one machine, change the port line to `"127.0.0.1:8765:8765"`. Never put it on the public internet. For access from outside, use a VPN or a proxy that asks for a password. More in [SECURITY.md](SECURITY.md) and the [Security](https://github.com/Tymec/holoburn/wiki/Security) page.
+
+### Design on Windows or macOS
+
+The container can't reach a disc drive on Windows or macOS, so build the disc image there and burn it with another program. That also means calibration and the **Burn** button in HoloBurn don't work there. On Windows, pick the built-in preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R (or **Standard 12 cm single-layer DVD** for other discs), skip **Calibrate**, open the **ISOs & Burn** tab, press **Download**, and [burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) yourself. The ISO is about 4.7 GB for a DVD (about 0.7 GB for a CD). Docker Desktop on Windows needs WSL2 and virtualization turned on in the BIOS. It must be running before you start HoloBurn, also after a restart of your PC.
 
 ## Know which disc is which
 

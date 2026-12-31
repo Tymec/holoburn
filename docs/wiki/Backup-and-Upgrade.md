@@ -61,7 +61,7 @@ The list that says which batch a preset belongs to (`preset_meta.json`) is kept 
 
 ## Upgrade
 
-Wait until no build or burn is running. Then, in the folder with `docker-compose.yaml`:
+Wait until no build or burn is running. If the install script made your setup, you can run it again. Or, in the folder with `docker-compose.yaml`:
 
 ```bash
 docker compose pull
