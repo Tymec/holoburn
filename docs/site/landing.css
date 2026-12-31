@@ -46,6 +46,8 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .install .code pre { flex: 1; min-width: 0; border: 0; background: none; }
 .install .code .copy { position: static; flex: none; margin-right: .4rem; }
 .install p { margin-top: .6rem; }
+.install p a:last-child { white-space: nowrap; }
+html:not(.js) .install .copy { display: none; }
 /* a phone: the command gets the whole width, and the button goes under it */
 @media (max-width: 600px) {
   .install .code { flex-direction: column; align-items: stretch; }

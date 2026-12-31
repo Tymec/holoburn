@@ -18,15 +18,15 @@
         <div class="install">
           <div class="systems" role="radiogroup" aria-label="Your system"><label><input type="radio" name="os" id="os-linux" value="linux" checked><span>Linux</span></label><label><input type="radio" name="os" id="os-mac" value="mac"><span>macOS</span></label><label><input type="radio" name="os" id="os-win" value="win"><span>Windows</span></label></div>
           <div class="install-linux">
-            <pre><code>curl -fsSL https://holoburn.com/install.sh | sh</code></pre>
+            <div class="code"><pre><code>curl -fsSL https://holoburn.com/install.sh | sh</code></pre><button type="button" class="copy">Copy</button></div>
             <p class="fine">Paste into a terminal. Needs <a href="https://docs.docker.com/engine/install/">Docker with Compose</a>, installed and running. <a href="/install.sh">Read the script</a></p>
           </div>
           <div class="install-mac">
-            <pre><code>curl -fsSL https://holoburn.com/install.sh | sh</code></pre>
+            <div class="code"><pre><code>curl -fsSL https://holoburn.com/install.sh | sh</code></pre><button type="button" class="copy">Copy</button></div>
             <p class="fine">Paste into Terminal. Needs <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop</a>, installed and running. You burn the discs with another program. <a href="/install.sh">Read the script</a></p>
           </div>
           <div class="install-win">
-            <pre><code>irm https://holoburn.com/install.ps1 | iex</code></pre>
+            <div class="code"><pre><code>irm https://holoburn.com/install.ps1 | iex</code></pre><button type="button" class="copy">Copy</button></div>
             <p class="fine">Paste into PowerShell. Needs <a href="https://docs.docker.com/desktop/setup/install/windows-install/">Docker Desktop</a>, installed and running. You burn the discs with another program. <a href="/install.ps1">Read the script</a></p>
           </div>
         </div>
