@@ -471,6 +471,18 @@ def test_copy_button(visit, browser):
     page.locator(".copy", has_text="Copied").wait_for(state="detached", timeout=4000)
 
 
+def test_the_install_line_fits_the_system(visit):
+    page = visit("/", permissions=["clipboard-read", "clipboard-write"])
+    shown = page.locator(".install .code:visible")
+    assert page.locator("#os-linux").is_checked() and "install.sh" in shown.inner_text()
+    page.locator(".install label", has_text="Windows").click()
+    assert shown.count() == 1 and "install.ps1" in shown.inner_text()
+    shown.locator(".copy").click()
+    assert page.evaluate("navigator.clipboard.readText()") == "irm https://holoburn.com/install.ps1 | iex"
+    page.locator("#os-win").press("ArrowLeft")  # the arrow keys move between the systems, here to macOS
+    assert page.locator("#os-mac").is_checked() and "install.sh" in shown.inner_text()
+
+
 def test_pointing_at_a_link_fetches_the_pictures_of_its_page(visit):
     page = visit("/guide/", DESKTOP)
     with page.expect_request(re.compile(r"/assets/wiki-vertical\.webp")):

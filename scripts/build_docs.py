@@ -367,7 +367,7 @@ def structured_data() -> str:
         "url": f"{SITE}/",
         "image": f"{SITE}/assets/social-preview.png",
         "applicationCategory": "MultimediaApplication",
-        "operatingSystem": "Linux",
+        "operatingSystem": "Linux, macOS, Windows",
         "license": f"{REPO}/blob/main/LICENSE",
         "sameAs": REPO,
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
@@ -467,8 +467,8 @@ def install_example(pages: dict[str, str]) -> str:
     """The install commands from the guide, so that there is only one copy to keep up to date."""
     for text in (pages.get("Getting-Started", ""), (ROOT / "README.md").read_text("utf-8")):
         if m := re.search(r"```(?:bash|sh)\n((?:(?!```).)*?docker compose up.*?)```", text, re.S):
-            # The site has its own copy of the compose file: the short address fits on one line.
-            commands = m.group(1).replace(f"{RAW}/docker-compose.yaml", f"{SITE}/docker-compose.yaml")
+            # The site has its own copy of the compose files: the short address is easier to read.
+            commands = m.group(1).replace(f"{RAW}/docker-compose.", f"{SITE}/docker-compose.")
             return f"<pre><code>{html.escape(commands)}</code></pre>"
     raise SystemExit("no install commands found in Getting-Started.md or README.md")
 
@@ -495,7 +495,9 @@ def build_site(pages: dict[str, str], titles: dict[str, str], drives: list[dict]
     src = ROOT / "docs" / "site"
     shutil.copytree(src, out, ignore=shutil.ignore_patterns("*.html"))
     shutil.copy(ROOT / "app" / "static" / "favicon.svg", out / "favicon.svg")
-    shutil.copy(ROOT / "docker-compose.yaml", out / "docker-compose.yaml")
+    # The install scripts and compose files, at short addresses (docs/site/_headers sends the scripts as text)
+    for name in ("install.sh", "install.ps1", "docker-compose.yaml", "docker-compose.nodrive.yaml", "docker-compose.drive.yaml"):
+        shutil.copy(ROOT / name, out / name)
     (out / "assets").mkdir()
     meta, header, template, landing = (
         (src / f"{n}.html").read_text("utf-8").rstrip("\n") for n in ("meta", "header", "template", "landing")

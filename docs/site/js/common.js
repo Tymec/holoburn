@@ -86,7 +86,8 @@
   for (const pre of document.querySelectorAll("pre")) {
     let box = pre.closest(".code");
     if (!box) { box = document.createElement("div"); box.className = "code"; pre.replaceWith(box); box.append(pre); }
-    const b = document.createElement("button");
+    // a page may bring its own button, so that nothing moves when this runs
+    const b = box.querySelector(".copy") || document.createElement("button");
     b.type = "button"; b.className = "copy"; b.textContent = "Copy";
     b.addEventListener("click", async () => {
       // where commands are marked with "$ ", the other lines are what they print

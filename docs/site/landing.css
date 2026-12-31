@@ -29,6 +29,33 @@ input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; backgro
 input[type="range"]::-webkit-slider-thumb { appearance: none; width: 20px; height: 20px; margin-top: -8px; border-radius: 50%; background: #fff; border: 1px solid #566179; box-shadow: 0 0 14px 3px rgba(190, 210, 255, .65); }
 input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 1px solid #566179; box-shadow: 0 0 14px 3px rgba(190, 210, 255, .65); }
 
+/* The one-line install: pick the system, copy the command. Without JavaScript the choice still works. */
+.install { max-width: 36rem; margin-bottom: 1.4rem; }
+.install .systems { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .6rem; }
+.install label { position: relative; }
+.install input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.install label span { display: flex; align-items: center; min-height: 2.75rem; padding: 0 1.1rem; border: 1px solid var(--border); border-radius: 9px; font-weight: 500; }
+.install label:hover span { border-color: var(--muted); }
+.install input:checked + span { background: var(--surface); border-color: var(--strong); color: var(--strong); font-weight: 600; }
+.install input:focus-visible + span { outline: 2px solid var(--link); outline-offset: 3px; }
+.install > div:not(.systems) { display: none; }
+.install:has(#os-linux:checked) .install-linux, .install:has(#os-mac:checked) .install-mac, .install:has(#os-win:checked) .install-win { display: block; }
+.install pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .9rem 1rem; }
+/* one line: the Copy button stands beside the command, not in a row of its own */
+.install .code { display: flex; align-items: center; background: var(--code); border: 1px solid var(--border); border-radius: 10px; }
+.install .code pre { flex: 1; min-width: 0; border: 0; background: none; }
+.install .code .copy { position: static; flex: none; margin-right: .4rem; }
+.install p { margin-top: .6rem; }
+.install p a:last-child { white-space: nowrap; }
+html:not(.js) .install .copy { display: none; }
+/* a phone: the command gets the whole width, and the button goes under it */
+@media (max-width: 600px) {
+  .install .code { flex-direction: column; align-items: stretch; }
+  .install .code pre { padding: .9rem .8rem .4rem; }
+  .install pre code { font-size: .76rem; }
+  .install .code .copy { align-self: flex-end; margin: 0 .4rem .4rem; }
+}
+
 /* How it works: always a dark room */
 .how { position: relative; background: var(--bg); color: var(--text); }
 .how-stage { display: none; }
@@ -99,6 +126,7 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .start li { margin: .55rem 0; }
 .start .actions { margin-top: 1.7rem; }
 .alt { margin-top: 1rem !important; color: var(--muted); }
+.start pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 .foot { border-top: 1px solid var(--border); padding: 3rem var(--edge) 3.5rem; font-size: .97rem; }
 .foot nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 2rem 1.5rem; margin-bottom: 3rem; }

@@ -15,7 +15,22 @@
       <div class="hero-text">
         <h1 id="hero-title">Burn a hologram onto a blank disc</h1>
         <p class="lead">HoloBurn turns a 3D model, a photo or a short animation into disc data. Burn it, hold the disc under one small light, and the picture appears in the reflection.</p>
-        <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Get started</a><a class="button" href="#how">See how it works</a></p>
+        <div class="install">
+          <div class="systems" role="radiogroup" aria-label="Your system"><label><input type="radio" name="os" id="os-linux" value="linux" checked><span>Linux</span></label><label><input type="radio" name="os" id="os-mac" value="mac"><span>macOS</span></label><label><input type="radio" name="os" id="os-win" value="win"><span>Windows</span></label></div>
+          <div class="install-linux">
+            <div class="code"><pre><code>curl -fsSL https://holoburn.com/install.sh | sh</code></pre><button type="button" class="copy">Copy</button></div>
+            <p class="fine">Paste into a terminal. Needs <a href="https://docs.docker.com/engine/install/">Docker with Compose</a>, installed and running. <a href="/install.sh">Read the script</a></p>
+          </div>
+          <div class="install-mac">
+            <div class="code"><pre><code>curl -fsSL https://holoburn.com/install.sh | sh</code></pre><button type="button" class="copy">Copy</button></div>
+            <p class="fine">Paste into Terminal. Needs <a href="https://docs.docker.com/desktop/setup/install/mac-install/">Docker Desktop</a>, installed and running. You burn the discs with another program. <a href="/install.sh">Read the script</a></p>
+          </div>
+          <div class="install-win">
+            <div class="code"><pre><code>irm https://holoburn.com/install.ps1 | iex</code></pre><button type="button" class="copy">Copy</button></div>
+            <p class="fine">Paste into PowerShell. Needs <a href="https://docs.docker.com/desktop/setup/install/windows-install/">Docker Desktop</a>, installed and running. You burn the discs with another program. <a href="/install.ps1">Read the script</a></p>
+          </div>
+        </div>
+        <p class="actions"><a class="button" href="{{page:Getting-Started}}">Get started</a><a class="button" href="#how">See how it works</a></p>
         <p class="fine">Free and open source. Runs on your own machine.</p>
       </div>
       <div class="hero-disc">
@@ -132,18 +147,19 @@
 
     <section class="start" id="start" aria-labelledby="start-title">
       <div>
-        <h2 id="start-title">Start it</h2>
+        <h2 id="start-title">Other ways to install</h2>
+        <p>The one-line command <a href="#hero">at the top</a> asks a few questions and does the rest. To do it yourself, use Docker Compose:</p>
         <ol>
-          <li>Install Docker and plug in the burner.</li>
-          <li>Run these commands. If your drive is not <code>/dev/sr0</code>, change it in the file before the last one.</li>
+          <li>Install Docker. On Linux, plug in the burner.</li>
+          <li>Run these commands. Skip the drive file if you have no burner, or on Windows or macOS, where you type <code>curl.exe</code> in PowerShell.</li>
           <li>Open <code>http://localhost:8765</code>, or the machine's address from another computer.</li>
         </ol>
-        <p>HoloBurn has no login until you set a password in Settings, so keep it on your own network.</p>
+        <p>HoloBurn has no login until you set a password in Settings. These files open it to your whole network.</p>
         <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Get started</a></p>
       </div>
       <div>
         <div class="code">{{compose}}</div>
-        <p class="alt">No burner, or on Windows or macOS? <a href="{{page:Getting-Started}}#try-it-first-without-a-burner">Try it with one command</a>.</p>
+        <p class="alt">Only want a look? <a href="{{page:Getting-Started}}#try-it-first-without-a-burner">Try it with one <code>docker run</code> command</a>.</p>
       </div>
     </section>
   </main>

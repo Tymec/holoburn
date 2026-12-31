@@ -8,6 +8,11 @@
   const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
   const toward = (a, b, dt, speed) => a + (b - a) * (1 - Math.exp(-dt * speed));
 
+  // The install line for the visitor's own system. Phones say "like Mac OS X" or "Linux" and stay on Linux.
+  const agent = navigator.userAgent;
+  const system = /Windows/.test(agent) ? "win" : /Macintosh/.test(agent) ? "mac" : "linux";
+  $(`#os-${system}`).checked = true;
+
   // Calls frame(dt, now) while `el` is visible and frame() keeps returning true. wake() starts it again.
   const loop = (el, frame) => {
     let visible = false, id = 0, last = 0;

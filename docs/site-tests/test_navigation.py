@@ -282,12 +282,19 @@ class Page(HTMLParser):
 
 def test_long_cached_files_are_asked_for_by_their_hash():
     """_headers lets a browser keep these for a year, so an address without the hash would stay stale that long."""
-    cached = [line.strip() for line in (DIST / "_headers").read_text("utf-8").splitlines() if line.startswith("/")]
+    rules = re.findall(r"^(/\S*)\n((?:[ \t]+.*\n?)*)", (DIST / "_headers").read_text("utf-8"), re.M)
+    cached = [path for path, headers in rules if "immutable" in headers]
     assert cached
     address = re.compile("(?<=[\"'( ])(?:%s)[^\"') ?]*(?=[\"') ])" % "|".join(
         re.escape(rule).replace(r"/\*\.css", r"/[\w-]+\.css").replace(r"\*", r"[\w.-]+") for rule in cached))
     for file in [*DIST.rglob("*.html"), *DIST.rglob("*.css"), *DIST.glob("js/*.js")]:
         assert not address.findall(file.read_text("utf-8")), f"{file.relative_to(DIST)} names a file without its hash"
+
+
+def test_the_install_scripts_are_served_as_the_repository_has_them():
+    for name in ("install.sh", "install.ps1"):
+        assert (DIST / name).read_bytes() == (DIST.parent.parent / name).read_bytes(), name
+        assert f"/{name}\n  Content-Type: text/plain" in (DIST / "_headers").read_text("utf-8")
 
 
 def test_no_broken_links():
