@@ -295,6 +295,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - Settings: replacing the render worker token asks first, and a failed connection test is shown as failed.
 - Batches: creating a batch shows its Box ID, a list that fails to load says so and offers **Retry**, and changing a log entry keeps keyboard focus.
 - Phones and tablets: the Disc Log scrolls with the page instead of in its own small box.
+- **A measured Blu-ray preset keeps its full precision.** The calibration rounded the radius and the track pitch so much that the picture on a burned disc could come out twisted. Presets measured before are not changed: measure the disc again, or edit the two numbers.
 
 ### Changed
 

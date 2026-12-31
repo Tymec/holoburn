@@ -143,6 +143,15 @@ def test_converter_output_is_read_by_the_blu_ray_builder(tmp_path):
     assert [x["id"] for x in bluray.list_flat_bdr_presets(tmp_path)] == [pid]
 
 
+def test_preset_keeps_the_fitted_spiral(tmp_path):
+    """Rounding the pitch to 0.00001 um twisted a burned picture: the preset must keep where each sector lands."""
+    summary = load(GOOD)
+    r0, pitch = (float(x) for x in bc._geometry(summary["fit"]))
+    p = bc.to_preset(summary, today="20261217")
+    turns = lambda a, d: (p["outerRadiusMm"] - a) / (d * 1e-3)
+    assert abs(turns(p["innerRadiusMm"], p["trackPitchUm"]) - turns(r0, pitch)) < 0.01
+
+
 # ───────────────────────── zone (constant linear speed) fits: the owner's own disc, 2026-12-17 ─────────────────────────
 
 ZONES_2X = "geo-sr0-20261217-150053"
