@@ -24,7 +24,6 @@ import shutil
 import subprocess
 import sys
 import traceback
-import wave
 from pathlib import Path
 
 RATE = 44100
@@ -195,22 +194,22 @@ def check_songs_in_order(name: str, pcm: bytes, tolerance: float = 1.0) -> None:
 
 
 def vlc(source: str, work: Path) -> bytes:
-    """What VLC sends to the sound card when it plays `source` to the end, as PCM. VLC refuses to run as root."""
+    """Everything VLC plays from `source`, as PCM. VLC refuses to run as root.
+
+    VLC writes to one file through its stream output: its sound card outputs start the file again at every
+    new playlist item or title, which would leave only the last one."""
     out = work / "vlc"
     out.mkdir(exist_ok=True)
     out.chmod(0o777)
     wav = out / "heard.wav"
     wav.unlink(missing_ok=True)
-    r = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "cvlc", "--no-video",
-             "--play-and-exit", "--aout=afile", f"--audiofile-file={wav}", "--audiofile-format=s16", "--audiofile-channels=2",
-             source, "vlc://quit"], timeout=300)
+    sout = f"#transcode{{acodec=s16l,channels=2,samplerate={RATE}}}:gather:std{{access=file,mux=wav,dst={wav}}}"
+    r = run(["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups", "env", f"HOME={out}", "cvlc", "--play-and-exit",
+             "--no-bluray-menu", "--no-sout-video", "--no-sout-spu", "--sout-keep", f"--sout={sout}", source, "vlc://quit"],
+            timeout=90)
     if not wav.is_file():
         raise RuntimeError("VLC played nothing: " + r.stderr.decode("utf-8", "replace")[-800:])
-    with wave.open(str(wav)) as w:
-        rate, frames = w.getframerate(), w.readframes(w.getnframes())
-    raw = out / "heard.raw"
-    raw.write_bytes(frames)
-    return run(["ffmpeg", "-v", "error", "-f", "s16le", "-ar", rate, "-ac", "2", "-i", raw, "-f", "s16le", "-ar", str(RATE), "-"]).stdout
+    return run(["ffmpeg", "-v", "error", "-i", wav, "-f", "s16le", "-ac", "2", "-ar", str(RATE), "-"]).stdout
 
 
 # ───────────────────────── data discs ─────────────────────────
@@ -325,7 +324,13 @@ def dvd_player_disc(zone: str, media: dict, work: Path) -> None:
     frames, pcm = decode(image, "-f", "dvdvideo", "-title", "2")
     check("ffmpeg (libdvdnav) title 2: the whole video", abs(frames - CLIP_SECONDS * 25) <= 3 and abs(tone(pcm, 2) - CLIP_HZ) < 5,
           f"{frames} frames at 25 fps, {seconds_of(pcm):.2f} s, {tone(pcm, 2):.0f} Hz")
-    check_songs_in_order("VLC plays DVD title 1", vlc(f"dvdsimple://{image}#1", work))
+    # VLC goes on to the next title by itself, as a player does, so title 1 may be followed by the video.
+    pcm = vlc(f"dvdsimple://{image}#1", work)
+    music_bytes = music * RATE * 4
+    check_songs_in_order("VLC plays DVD title 1", pcm[:music_bytes] if seconds_of(pcm) > music + 1 else pcm)
+    if seconds_of(pcm) > music + 1:
+        check("VLC goes on to title 2 and plays it whole", abs(seconds_of(pcm) - music - CLIP_SECONDS) < 1.5
+              and abs(tone(pcm, music + 2) - CLIP_HZ) < 5, f"{seconds_of(pcm) - music:.2f} s after the songs")
     heard = seconds_of(vlc(f"dvdsimple://{image}#2", work))
     check("VLC plays DVD title 2 to the end", abs(heard - CLIP_SECONDS) < 1, f"{heard:.2f} s")
 
