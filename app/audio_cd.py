@@ -292,7 +292,8 @@ def cut_picture_track(image: Path, out: Path, start_sector: int, *, cancel: Canc
     return count
 
 
-_PLAIN = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "..."})
+_PLAIN = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "...",
+                        "Ł": "L", "ł": "l", "Đ": "D", "đ": "d"})  # letters NFKD does not take apart
 
 
 def cd_text_bytes(text: str) -> bytes:
