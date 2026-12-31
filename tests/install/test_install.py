@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import re
+import select
 import shlex
 import shutil
 import signal
@@ -85,6 +86,8 @@ class Box:
             os.execve("/bin/sh", ["sh", "-c", 'cat "$0" | sh', str(SH)], self.env(**env))
         out, seen, todo, end = b"", 0, list(answers), time.time() + 60
         while time.time() < end:
+            if not select.select([fd], [], [], 1)[0]:  # a script waiting for input must not block the test
+                continue
             try:
                 chunk = os.read(fd, 4096)
             except OSError:
@@ -96,7 +99,8 @@ class Box:
                 seen = out.find(b"]: ", at) + 3
                 os.write(fd, (todo.pop(0)[1] + "\n").encode())
         else:
-            os.kill(pid, signal.SIGKILL)
+            os.killpg(pid, signal.SIGKILL)
+            print(out.decode(errors="replace"))
         _, status = os.waitpid(pid, 0)
         os.close(fd)
         return os.waitstatus_to_exitcode(status), out.decode(errors="replace").replace("\r", ""), todo

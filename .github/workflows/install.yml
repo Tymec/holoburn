@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest
-      - run: python -m pytest -q -rs -p no:cacheprovider --confcutdir=tests/install tests/install
+      - run: python -m pytest -v -rs -o faulthandler_timeout=90 -p no:cacheprovider --confcutdir=tests/install tests/install
         timeout-minutes: 15
 
   # The real thing on Linux: Docker, the released image, and the app answering.
