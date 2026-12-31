@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 import drive_backend
 import drive_health
 import album as album_files
+import burn_helper
 import render_worker
 import tray_caps
 from render_offload import DepthOffload, FrameRender, run_frames
@@ -68,7 +69,14 @@ drive_backend.set_backend(
 
 
 def _drive() -> drive_backend.DriveBackend:
-    return drive_backend.get_backend()
+    """The server's own drive, or the one of the paired burn helper when the server has none."""
+    return burn_helper.choose(drive_backend.get_backend())
+
+
+def _drive_device() -> str:
+    """The drive's name for the page and the key of its test results."""
+    backend = _drive()
+    return backend.device if burn_helper.is_remote(backend) else DISC_DEVICE
 
 
 # Time limits of single drive commands. Far past a spin-up or a slow disc: only a drive that stopped answering gets here.
@@ -104,7 +112,22 @@ def _drive_hung(reason: str, alive: Any = None) -> None:
     drive_health.HEALTH.mark(reason, _drive_identity(), alive)
 
 
+def _no_drive_text() -> str:
+    if burn_helper.is_remote(_drive()):
+        return burn_helper.BACKEND.missing()
+    return f"No disc drive at {DISC_DEVICE}. You can still build discs and download the ISO. Burning and calibration need a drive."
+
+
+def _require_local_drive() -> None:
+    """For calibration: it runs disc-probe on the drive itself."""
+    if burn_helper.is_remote(_drive()):
+        raise HTTPException(status_code=409, detail=burn_helper.LOCAL_ONLY)
+    _require_drive()
+
+
 def _require_drive(answering: bool = True) -> None:
+    if burn_helper.is_remote(_drive()) and not _drive().present():
+        raise HTTPException(status_code=400, detail=_no_drive_text())
     if not _drive().present():
         raise HTTPException(
             status_code=400,
@@ -463,6 +486,7 @@ async def _lifespan(_app: FastAPI):
 
 app = FastAPI(title="HoloBurn", version="1.8.0", lifespan=_lifespan)
 app.include_router(render_worker.router)
+app.include_router(burn_helper.router)
 app.mount("/static", GzipStaticFiles(directory=str(APP_DIR / "static")), name="static")
 app.add_middleware(UploadLimitMiddleware, data_dir=lambda: DATA_DIR)  # inside the login and key checks, which are added later
 
@@ -2275,7 +2299,7 @@ async def _read_disc_id_locked(snap: Optional[dict[str, Any]] = None, fresh: boo
     disc whatever was cached (the burn guard: two finished discs of one make look alike to the drive probe)."""
     out: dict[str, Any] = {"status": "", "message": "", "disc_id": None, "disc_serial": None, "media_id": None, "match": None}
     if not _drive().present():
-        return {**out, "status": "no_drive", "message": f"No disc drive at {DISC_DEVICE}."}
+        return {**out, "status": "no_drive", "message": _no_drive_text() if burn_helper.is_remote(_drive()) else f"No disc drive at {DISC_DEVICE}."}
     if snap is not None:
         if snap.get("no_disc"):
             return {**out, "status": "no_disc", "message": "No disc in the drive."}
@@ -2707,7 +2731,7 @@ async def _run_job_steps(job: Job) -> None:
                 rc = rw_rc
             elif job.cmd:
                 cdrdao = job.kind == "burn" and job.meta.get("engine") == "cdrdao"
-                proc = await asyncio.create_subprocess_exec(
+                proc: Any = burn_helper.LINK.start_burn(job.meta) if job.kind == "burn" and job.meta.get("engine") == "helper" else await asyncio.create_subprocess_exec(
                     *drive_backend.guarded_job_command(_drive(), job.kind, job.cmd),  # mock mode refuses real burn tools
                     cwd=job.cwd,
                     env=_drive().env(),
@@ -3120,7 +3144,7 @@ def _not_answering_info() -> dict[str, Any]:
     """drive_info while the drive is marked: no command is sent."""
     return {
         "busy": False,
-        "device": DISC_DEVICE,
+        "device": _drive_device(),
         "device_present": True,
         "not_answering": True,
         "message": drive_health.MESSAGE,
@@ -3140,7 +3164,7 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
     if DRIVE_LOCK.locked():
         return {
             "busy": True,
-            "device": DISC_DEVICE,
+            "device": _drive_device(),
             "device_present": _drive().present(),
             "message": "Drive is busy with an active job.",
             "tray": _tray_summary(),
@@ -3149,10 +3173,9 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
     if not _drive().present():
         return {
             "busy": False,
-            "device": DISC_DEVICE,
+            "device": _drive_device(),
             "device_present": False,
-            "message": f"No disc drive at {DISC_DEVICE}. You can still build discs and download the ISO. "
-            "Burning and calibration need a drive.",
+            "message": _no_drive_text(),
             "tray": _tray_summary(),
             "setup": _setup_brief(),
         }
@@ -3161,7 +3184,7 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
             snap = await _probe_drive_snapshot()
         except drive_health.DriveNotAnswering:
             return _not_answering_info()
-        _tray_store().remember_model(DISC_DEVICE, snap.get("drive_model"))
+        _tray_store().remember_model(_drive_device(), snap.get("drive_model"))
         disc: Optional[dict[str, Any]] = None
         # A written DVD-R or Blu-ray movie disc can carry a disc ID: read it, so the drive panel and the burn guard can name the disc.
         if read_disc_id and not snap["no_disc"] and not snap["is_blank"]:
@@ -3190,7 +3213,7 @@ async def drive_info(read_disc_id: bool = Query(True), retry: bool = Query(False
 
     return {
         "busy": False,
-        "device": DISC_DEVICE,
+        "device": _drive_device(),
         "device_present": True,
         **snap,
         "tray": _tray_summary(),
@@ -3734,7 +3757,7 @@ def _tray_store() -> tray_caps.TrayCapsStore:
 
 def _tray_key() -> str:
     """Results are kept per drive model (learned by drive_info), else per device path."""
-    return _tray_store().key_for(DISC_DEVICE)
+    return _tray_store().key_for(_drive_device())
 
 
 def eject_needs_approval() -> bool:
@@ -3799,7 +3822,7 @@ def _setup_view() -> dict[str, Any]:
     brief = _setup_brief()
     return {
         **brief,
-        "device": DISC_DEVICE,
+        "device": _drive_device(),
         "device_present": present,
         "drive": key,
         "identity": s["identity"],
@@ -3869,7 +3892,7 @@ async def _tray_caps_view() -> dict[str, Any]:
     tray = "busy" if busy else _TRAY_STATE_NAMES.get(status, "unknown") if present else "unknown"
     manual = drive["close_unsupported_manual"]
     if not present:
-        reason = f"No disc drive at {DISC_DEVICE}."
+        reason = _no_drive_text() if burn_helper.is_remote(_drive()) else f"No disc drive at {DISC_DEVICE}."
     else:
         reason = busy or (drive_health.MESSAGE if stuck else "")
     if reason:
@@ -3879,7 +3902,7 @@ async def _tray_caps_view() -> dict[str, Any]:
         close_hint = ("This drive is marked as unable to close its tray." if manual
                       else "Open the tray first." if tray != "open" else "")
     return {
-        "device": DISC_DEVICE,
+        "device": _drive_device(),
         "device_present": present,
         "drive": key,
         "busy": bool(busy),
@@ -3977,7 +4000,7 @@ async def drive_setup_set(payload: dict[str, Any] = Body(...)) -> dict[str, Any]
             parsed = tray_caps.parse_probe(snap.get("raw") or "")
             if not parsed["identity"]:
                 raise HTTPException(status_code=409, detail="The drive did not answer. Check the cable and try again.")
-            store.remember_model(DISC_DEVICE, snap.get("drive_model"))
+            store.remember_model(_drive_device(), snap.get("drive_model"))
             kernel = tray_caps.kernel_capabilities(_drive().proc_cdrom_info(), _drive().device)
         store.record_scan(_tray_key(), parsed["identity"], kernel, parsed["family"],
                           bool(parsed["speeds"]), parsed["speeds"])
@@ -4981,7 +5004,7 @@ def _cd_read_speed(speed: Optional[str]) -> tuple[Optional[str], Optional[str]]:
 @app.post("/api/calibrate/timing")
 async def calibrate_timing(speed: Optional[str] = Form(default=None), media: Optional[str] = Form(default=None)) -> dict[str, Any]:
     """Time the drive on the burned measuring disc. media "cd" (or a CD in the drive when it is left out) adds `--media cd`."""
-    _require_drive()
+    _require_local_drive()
     kind = _calib_media(media)
     if not kind:
         _mid, d_media, _blank = await _disc_in_drive_media()
@@ -5012,7 +5035,7 @@ async def calibrate_geo(
     ref_lba, ranges ("a-b,c-d") and max_targets limit one run to one ring of the disc (DVD and CD): a drive that changes its
     speed between zones loses the reference there, so each zone is measured on its own and the rings are fitted together
     (POST /api/calibrate/stitch)."""
-    _require_drive()
+    _require_local_drive()
     extra = _geo_ring_args(ref_lba if isinstance(ref_lba, int) else None, ranges if isinstance(ranges, str) else None, max_targets if isinstance(max_targets, int) else None)  # direct calls pass Form defaults
     kind = _calib_media(media)
     mid = ""
@@ -5480,7 +5503,7 @@ CD_FRAME_MM = 588 * 277.66e-6  # one CD channel frame along the track (disc-prob
 
 def _along_track_mm(media: str) -> tuple[Optional[float], list[str]]:
     """(L in mm or None, notes) for the drive's model and `media` ("cd" or "dvd")."""
-    model = _tray_store().key_for(DISC_DEVICE)
+    model = _tray_store().key_for(_drive_device())
     for key, per in ALONG_TRACK_MM.items():
         if key in model and media in per:
             l_mm = per[media]
@@ -8687,6 +8710,13 @@ async def burn_iso(
             detail=AUDIO_CD_NEEDS_BLANK if probed_cd else "Could not see a blank CD in the drive. " + AUDIO_CD_NEEDS_BLANK,
         )
     _require_drive()  # the check above may have found that the drive stopped answering
+    remote = burn_helper.is_remote(_drive())
+    if remote and (audio or dummy):
+        raise HTTPException(status_code=409, detail="The burn helper cannot burn an audio CD: that needs a drive on the HoloBurn server.")
+    if remote and is_calibration:  # the disc could not be measured afterwards
+        raise HTTPException(status_code=409, detail=burn_helper.LOCAL_ONLY)
+    if remote and probed_rw:
+        raise HTTPException(status_code=409, detail="The burn helper writes DVD-R, DVD+R, CD-R and BD-R only, not rewritable discs. Insert a write-once blank.")
 
     # A rewritable batch has fixed disc slots: this burn goes to one of them (asked for, found by the serial on the disc, or the
     # preselected one). Worked out here, before the job exists, so a wrong `disc` refuses the burn.
@@ -8731,6 +8761,8 @@ async def burn_iso(
         )
     if audio:
         engine = "cdrdao"
+    elif remote:
+        engine = "helper"  # it has its own burn program, whatever was asked for
     elif engine == "auto":
         rewritable = bool(slot_batch.get("rewritable")) if probed_rw is None else probed_rw
         engine = pick_burn_engine(iso_format, rewritable)
@@ -8740,6 +8772,8 @@ async def burn_iso(
         guardrail_notes.append("[note] A CD image or a CD in the drive: using xorriso, because growisofs cannot write CD.")
     if audio:
         cmd = []  # made below, when the files were checked
+    elif remote:
+        cmd = ["burn-helper", _drive_device(), iso_path.name, f"{spd}x"]  # for the log: the helper is asked, no program is started
     elif effective_engine == "growisofs":
         if is_bdr_iso:
             # Zero spare areas (defect management off) preserves exact LBA 0 -> PSN 0x00100000 alignment
@@ -8790,9 +8824,12 @@ async def burn_iso(
         "calibration": bool(is_calibration),  # the batch log files it as a calibration disc, not a good one
         # The calibration flow reads the disc back right after the burn, so it keeps the tray closed.
         "eject_with_helper": bool(
-            eject_after and effective_engine in ("growisofs", "cdrdao") and not is_calibration
+            eject_after and effective_engine in ("growisofs", "cdrdao", "helper") and not is_calibration
         ),
     }
+    if remote:
+        burn_meta["helper_drive"] = _drive_device()  # the drive that was checked: the burn goes to no other
+        burn_meta["speed"] = spd
     if is_cd_iso:
         burn_meta["iso_sectors"] = iso_sectors
     if audio:

@@ -830,6 +830,8 @@ class Server:
             return answer
         if code == 401:
             raise NotPaired("HoloBurn does not know this helper any more. Download it again in HoloBurn, Settings, Burn Helper.")
+        if code == 404:
+            raise Refused("Cannot start writing: the burn was cancelled. Nothing was written.")
         if code == 409:
             raise NewSession("HoloBurn was restarted")
         if code == 410:
@@ -854,7 +856,9 @@ class Reporter:
         self.sent = 0  # number of the last package the server has
         self.cancel = False
         self.lost = False  # the server gave this burn up (it was restarted): a disc that is being written is still finished
-        self.guard = threading.Lock()
+        self.packet: Optional[List[str]] = None  # lines on their way: sent again unchanged until the server has them
+        self.guard = threading.Lock()  # for `lines`, held for a moment only: the burn must never wait for the network
+        self.sending = threading.Lock()
         self.ended = threading.Event()
         self.last = 0.0
         self.thread = threading.Thread(target=self._loop, daemon=True)
@@ -865,12 +869,18 @@ class Reporter:
             self.lines.append(line)
 
     def flush(self, **extra: Any) -> Dict[str, Any]:
-        with self.guard:
-            lines = self.lines[:]
-            answer = self.server.call("log", {"id": self.command, "n": self.sent + 1, "lines": lines, **extra})
-            del self.lines[:]
-            self.sent += 1
-            self.last = time.monotonic()
+        with self.sending:
+            while True:
+                again = self.packet is not None
+                if self.packet is None:
+                    with self.guard:
+                        self.packet, self.lines = self.lines, []
+                answer = self.server.call("log", {"id": self.command, "n": self.sent + 1, "lines": self.packet, **({} if again else extra)})
+                self.packet = None
+                self.sent += 1
+                self.last = time.monotonic()
+                if not again:
+                    break
         if answer.get("cancel"):
             self.cancel = True
         return answer
@@ -1095,11 +1105,14 @@ class Helper:
                 self.step()
             except NewSession:
                 connected = False
+                time.sleep(1)
+            except Refused:  # the server dropped this work in the meantime
+                pass
             except (NotPaired, Replaced) as e:
                 say(str(e))
                 return 1
             except (Offline, ValueError, KeyError) as e:
-                if not complained:
+                if connected or not complained:
                     say(f"No connection to HoloBurn at {self.server.url} ({e}). Trying again until it answers.")
                 complained, connected = True, False
                 time.sleep(5)

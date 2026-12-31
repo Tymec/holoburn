@@ -80,6 +80,7 @@ EXTENSION_SCHEMES = ("chrome-extension://", "moz-extension://", "safari-web-exte
 
 # GETs that do something (ask the drive, write to the activity log) or hand out a backup: not for a page on another site.
 GUARDED_GETS = frozenset({"/api/drive/info", "/api/drive/disc-id", "/api/render-worker/setup", "/api/backup/download"})
+BURN_HELPER_PREFIX = "/api/burn-helper/agent/"
 # Our own page sends this header with the GETs that matter most. An image or a link on another page cannot, and over plain
 # http (other than localhost) browsers don't say where a request comes from.
 UI_HEADER = "x-holoburn-ui"
@@ -646,6 +647,9 @@ class SiteAuthMiddleware:
         if path.startswith("/api/site-auth") and unsafe and not cl.same_origin():
             return _cross_site(), False
         store = self.auth.store
+        if path.startswith(BURN_HELPER_PREFIX) and method == "POST" and scope["type"] == "http":
+            # The burn helper has no login: each of its requests is signed with its own key (burn_helper.py checks that).
+            return (_cross_site() if not cl.same_origin() else None), False
         if not store.site_set:
             if path != "/healthz":
                 bad = _bad_host(cl)
