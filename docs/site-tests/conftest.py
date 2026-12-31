@@ -38,6 +38,9 @@ def pytest_generate_tests(metafunc):
         metafunc.parametrize("browser_name", BROWSERS if every else BROWSERS[:1], scope="session")
 
 
+ANALYTICS = "https://static.cloudflareinsights.com/beacon.min.js"
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     """Serves dist/site, and 404.html for unknown addresses, as Cloudflare Pages does."""
 
@@ -109,6 +112,8 @@ def visit(browser, site):
         def outside(route):
             if route.request.is_navigation_request():
                 route.fulfill(content_type="text/html", body="<title>Another site</title>")
+            elif route.request.url == ANALYTICS:  # the one outside script: visit counts, not fetched in tests
+                route.fulfill(content_type="text/javascript", body="")
             else:
                 problems.append(f"loaded from another server: {route.request.url}")
                 route.abort()
