@@ -4,7 +4,7 @@ Docker on Windows and macOS can't reach a disc drive. The burn helper is a small
 
 It is optional. You don't need it to design discs, to [download ISOs and burn them with another program](Burning-and-Viewing.md#burn-on-another-computer), or when HoloBurn runs on Linux with its own drive.
 
-> **It has not been tried on a real drive yet.** We tested it with a simulated drive only. The Windows and macOS parts have not run on a real Windows PC or Mac yet. Use a cheap blank first, and please [tell us how it went](https://github.com/Tymec/holoburn/issues).
+> **It has not been tried on a real drive yet.** On Windows it burned correct discs in a Windows 11 virtual machine with a simulated drive. The macOS part has not run on a Mac at all. Use a cheap blank first, and please [tell us how it went](https://github.com/Tymec/holoburn/issues).
 
 ## Set it up
 
@@ -59,4 +59,4 @@ A BD-R for HoloBurn must be written without spare areas, or the picture moves. A
 
 ## How it was tested
 
-Automatic tests run the whole way from the **Burn** button to a simulated drive, and compare every byte of the disc with the image: DVD-R, DVD+R and BD-R. For CD-R only the commands were checked, because the simulated drive has no CDs. For macOS only the commands that start Apple's tools and growisofs were checked.
+Automatic tests run the whole way from the **Burn** button to a simulated drive, and compare every byte of the disc with the image: DVD-R, DVD+R and BD-R. The same three also passed in a Windows 11 virtual machine with a small image. That test starts the helper with administrator rights already, so the Windows permission question after a double-click is not tested. For CD-R only the commands were checked, because the simulated drive has no CDs. For macOS only the commands that start Apple's tools and growisofs were checked.

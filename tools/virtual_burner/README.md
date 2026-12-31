@@ -69,8 +69,9 @@ python -m pytest -q tests/test_virtual_burner.py
 ## Tested with
 
 QEMU 11.1.3 and a Linux 7.0 guest: growisofs 7.1 and xorriso 1.5.6 burned a 40 MB ISO on DVD-R, DVD+R and BD-R, and the
-guest read the same bytes back. `usb-ehci` was used for one DVD+R run, `qemu-xhci` for the rest. **Windows and macOS have
-not been tried yet.**
+guest read the same bytes back. `usb-ehci` was used for one DVD+R run, `qemu-xhci` for the rest. A Windows 11 guest
+(`qemu-xhci`) burned a 40 MB ISO on all three with HoloBurn's burn helper (`tools/burn_helper_vm_test.py`). Other Windows
+programs and macOS have not been tried yet.
 
 ## Limits
 

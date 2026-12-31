@@ -225,6 +225,7 @@ def test_the_windows_structure_matches_ntddscsi_h():
         T = hh.SptiCommand
         assert (T.DataTransferLength.offset, T.TimeOutValue.offset, T.DataBuffer.offset, T.SenseInfoOffset.offset, T.Cdb.offset) == (12, 16, 24, 32, 36)
         assert c.Length == 56 and c.SenseInfoOffset == T.Sense.offset
+    assert c.SenseInfoOffset >= c.Length  # or Windows answers every command with error 87
     assert c.DataIn == 0 and hh.spti_command(bytes(6), 0, 0, True, 1).DataIn == 2
 
 

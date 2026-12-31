@@ -477,6 +477,7 @@ class SptiCommand(ctypes.Structure):
         ("SenseInfoLength", ctypes.c_ubyte), ("DataIn", ctypes.c_ubyte), ("DataTransferLength", ctypes.c_uint32),
         ("TimeOutValue", ctypes.c_uint32), ("DataBuffer", ctypes.c_void_p), ("SenseInfoOffset", ctypes.c_uint32),
         ("Cdb", ctypes.c_ubyte * 16),
+        ("Filler", ctypes.c_uint32),  # Windows refuses (error 87) sense data that starts inside the 56-byte header
         ("Sense", ctypes.c_ubyte * 32),
     ]
 
@@ -592,18 +593,24 @@ def windows_letters() -> List[str]:
     return [x for x in letters if k.GetDriveTypeW(ctypes.c_wchar_p(x + "\\")) == 5]
 
 
+PASSED_OVER: List[str] = []  # why the last search took none of the drives
+
+
 def find_windows_drive(wanted: str = "") -> Optional[MmcDrive]:
     """The first drive that can burn (a mounted ISO file is a drive letter too, and cannot)."""
     if wanted:
         return windows_drive(wanted.strip("\\ ").upper().rstrip(":") + ":")
+    PASSED_OVER.clear()
     for letter in windows_letters():
         d = windows_drive(letter)
         try:
             _, known = d._with(lambda m: m.profiles())
-        except HelperError:
+        except HelperError as e:
+            PASSED_OVER.append(f"{letter} {e}")
             continue
         if any(p in MEDIA_OF for p in known):
             return d
+        PASSED_OVER.append(f"{letter} This drive cannot burn.")
     return None
 
 
@@ -1142,6 +1149,8 @@ def main(argv: List[str]) -> int:
     say(f"HoloBurn burn helper {VERSION}. Close this window to stop it, but never during a burn.")
     if find_drive(wanted) is None:
         say("No disc drive that can burn was found yet. Connect it: the helper keeps looking.")
+        for line in PASSED_OVER:
+            say("  " + line)
     return Helper(Server(PAIRED["server"], PAIRED["key"]), lambda: find_drive(wanted)).run()
 
 

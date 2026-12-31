@@ -137,8 +137,21 @@ class Burner:
         return self.node.sh(f"cd {self.dir} && python3 -m virtual_burner check --out run-{disc} --iso want.iso --speed {speed}; echo exit=$?",
                             check=False, timeout=600)
 
-    def state(self, disc: str) -> str:
-        return self.node.sh(f"cat {self.dir}/run-{disc}/state.json", check=False)
+    def story(self, disc: str) -> str:
+        """What the burner saw: its end state, how often each command came, and the last refused ones."""
+        run = f"{self.dir}/run-{disc}"
+        state = self.node.sh(f"cat {run}/state.json; tail -5 {self.dir}/serve.log", check=False)
+        count, refused = {}, {}
+        for line in self.node.sh(f"cat {run}/commands.jsonl", check=False).splitlines():
+            try:
+                c = json.loads(line)
+            except ValueError:
+                continue
+            count[c.get("op")] = count.get(c.get("op"), 0) + int(c.get("n") or 1)
+            if c.get("status") not in (None, "ok"):
+                refused[(c.get("op"), str(c.get("sense")))] = line[:300]
+        return (f"{state}\ncommands: " + ", ".join(f"{k} x{n}" for k, n in count.items())
+                + "\nrefused, last of each kind:\n" + "\n".join("  " + x for x in refused.values()))
 
 
 class WindowsGuest:
@@ -163,7 +176,7 @@ class WindowsGuest:
 
     def prepare(self, install_python: bool) -> None:
         say("Windows: " + self.ps("(Get-CimInstance Win32_OperatingSystem).Caption").strip())
-        find = "foreach ($c in 'py','python') { try { $v = & $c --version 2>&1; if ($LASTEXITCODE -eq 0) { \"$c $v\"; break } } catch {} }"
+        find = "foreach ($c in 'py','python') { try { $v = & $c --version 2>&1; if ($LASTEXITCODE -eq 0) { \"$c $v\"; break } } catch {} }; exit 0"
         have = self.ps(find).strip()
         if "Python 3" not in have:
             if not install_python:
@@ -276,7 +289,7 @@ def burn_one(app: HoloBurn, burner: Burner, guest, disc: str, megabytes: int, sp
         d = app.call("/api/drive/info?retry=true")
         return d if d.get("is_blank") and d.get("disc_size_sectors", 1) else None
 
-    d = wait("HoloBurn to see the blank disc through the helper", 150, blank, 3)
+    d = wait("HoloBurn to see the blank disc through the helper", 60, blank, 3)
     say(f"HoloBurn sees: {d.get('device')} {d.get('model') or ''} {d.get('media_type') or ''}".strip())
     item = f"vm-test-{disc.replace('+', 'p')}"
     folder = app.folder / "data" / "outputs" / item
@@ -297,7 +310,7 @@ def burn_one(app: HoloBurn, burner: Burner, guest, disc: str, megabytes: int, sp
     print("\n".join("    " + line for line in report.strip().splitlines()))
     good = done["status"] == "done" and report.strip().endswith("exit=0")
     if not good:
-        print(burner.state(disc))
+        print(burner.story(disc))
     say(f"{'PASS' if good else 'FAIL'}: {disc} (job {done['status']})")
     iso.unlink()
     return good
@@ -366,7 +379,7 @@ def main() -> int:
         guest = WindowsGuest(node, a.vm, a.drive)
         host = a.host or my_address(a.node)
     burner, app = Burner(node, a.burner_port), HoloBurn(work, a.port, host)
-    undo, good, touched = "", {}, False
+    undo, good, touched, disc = "", {}, False, discs[0]
     try:
         app.start("127.0.0.1" if a.rehearse else "0.0.0.0")
         app.call("/api/site-auth/pin", json.dumps({"new": PIN}).encode())
@@ -379,7 +392,7 @@ def main() -> int:
         guest.prepare(a.install_python)
         touched = True
         guest.start(app.url)
-        s = wait("the helper to connect", 90, lambda: (lambda x: x if x["online"] else None)(app.call("/api/burn-helper")))
+        s = wait("the helper to connect", 60, lambda: (lambda x: x if x["online"] else None)(app.call("/api/burn-helper")))
         say(f"The helper is connected from {s['computer']}")
         for disc in discs:
             good[disc] = burn_one(app, burner, guest, disc, a.mb, a.speed)
@@ -391,7 +404,12 @@ def main() -> int:
                 print("── the helper's window:\n" + (guest.log() if touched else ""))
             except Failed as e:
                 print(e)
-            print("── server log:\n" + (app.log.read_text("utf-8", "replace")[-2000:] if hasattr(app, "log") else ""))
+            print(f"── the virtual burner, {disc}:")
+            try:
+                print(burner.story(disc))
+            except Failed as e:
+                print(e)
+            print("── server log:\n" + (app.log.read_text("utf-8", "replace")[-1500:] if hasattr(app, "log") else ""))
         for step in (guest.stop if touched else None, burner.stop, app.stop, (lambda: node.sh(undo)) if undo else None):
             try:
                 if step:
