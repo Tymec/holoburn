@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import time
@@ -22,6 +23,12 @@ class Ok(http.server.BaseHTTPRequestHandler):
 
     def log_message(self, *args):
         pass
+
+
+class Server(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer's own looks the host name up, which takes half a minute on GitHub's macOS runners.
+        socketserver.TCPServer.server_bind(self)
 
 
 def settings() -> dict:
@@ -100,8 +107,6 @@ def main(args: list[str]) -> int:
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["serve"]:
-        class Server(http.server.ThreadingHTTPServer):
-            address_family = socket.AF_INET6 if ":" in sys.argv[2] else socket.AF_INET
-
+        Server.address_family = socket.AF_INET6 if ":" in sys.argv[2] else socket.AF_INET
         Server((sys.argv[2], int(sys.argv[3])), Ok).serve_forever()
     sys.exit(main(sys.argv[1:]))
