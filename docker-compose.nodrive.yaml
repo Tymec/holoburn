@@ -1,8 +1,11 @@
-# HoloBurn without a disc drive: for Windows and macOS (Docker Desktop), or a Linux machine
-# with no burner. You can build discs and download the ISO; burning and calibration need the
-# normal docker-compose.yaml on Linux.
+# HoloBurn without a disc drive. This file starts on every system: Linux, Windows and macOS (Docker Desktop).
+# You can build discs and download the ISO. On a Linux machine with a burner, add docker-compose.drive.yaml
+# to burn and calibrate from HoloBurn:
 #
 #   docker compose -f docker-compose.nodrive.yaml up -d
+#   docker compose -f docker-compose.nodrive.yaml -f docker-compose.drive.yaml up -d
+#
+# install.sh and install.ps1 carry a copy of this file (tests/install/ keeps them the same).
 services:
   holoburn:
     image: ghcr.io/tymec/holoburn:latest
@@ -10,7 +13,7 @@ services:
     container_name: holoburn
     restart: unless-stopped
     mem_limit: 1536m
-    memswap_limit: 1536m
+    memswap_limit: 1536m  # disable container swap so OOM kills cleanly instead of livelocking the host
     cpus: 1.5
     pids_limit: 512
     logging:  # keep at most 30 MB of container log
@@ -19,11 +22,11 @@ services:
         max-size: "10m"
         max-file: "3"
     ports:
-      - "8765:8765"
+      - "${HOLOBURN_PUBLISH:-8765}:8765"  # 127.0.0.1:8765 keeps it to this computer
     volumes:
       - ./data:/data
     environment:
-      TZ: UTC
+      TZ: ${HOLOBURN_TZ:-UTC}
       # Do you open HoloBurn at a name of your own (not an IP address, "nas" or "nas.local") without a site password?
       # Then name it here. Separate several with commas.
       # HOLOBURN_ALLOWED_HOSTS: holoburn.example.org
