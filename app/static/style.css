@@ -2374,6 +2374,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .lib-foot.actions { display: flex; flex-wrap: wrap; }
 .lib-foot .btn { flex: 1 1 auto; min-width: 0; }
 .lib-foot .lib-load-btn { flex: 1 1 60%; }
+.lib-foot .hint { flex: 1 1 100%; margin: 0; }
 #lib-import-status.is-err { color: var(--bad); }
 #lib-import-status .lib-spinner { display: inline-block; vertical-align: -2px; margin-right: var(--s2); }
 .lib-inspector-head { min-width: 0; }

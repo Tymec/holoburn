@@ -13876,11 +13876,14 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     } else if (item.kind === "video") {
       loadBtnSpan.textContent = "Load in Zoetrope";
     } else {
-      loadBtnSpan.textContent = "Load in Tilt";
+      loadBtnSpan.textContent = item.kind === "image" ? "Load in 2D Art" : "Load in Tilt";
     }
   }
-  $("#btn-lib-load-tilt")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
-  $("#btn-lib-load-2d")?.classList.toggle("hidden", item.kind !== "image");
+  // A plain photo goes on a disc with 2D Art (the main button); Tilt is the second choice.
+  const plain = item.kind === "image" && !item.has_depth;
+  $("#btn-lib-load-tilt")?.classList.toggle("hidden", item.kind !== "image");
+  $("#btn-lib-load-2d")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+  $("#lib-load-hint")?.classList.toggle("hidden", !plain);
 
   updateLibMetaDirtyState();
   renderLibModelOptions(item, null);
@@ -14616,7 +14619,7 @@ function loadLibraryItemIntoStudio(item, profile = null) {
   } else if (item.kind === "video") {
     bindLibraryAssetToTab("zoetrope", item, { profile, switchToTab: true });
   } else {
-    const targetTab = profile?.target_tab === "art2d" ? "art2d" : "tilt";
+    const targetTab = profile?.target_tab === "art2d" || (item.kind === "image" && profile?.target_tab !== "tilt") ? "art2d" : "tilt";
     bindLibraryAssetToTab(targetTab, item, { profile, switchToTab: true });
   }
 }
