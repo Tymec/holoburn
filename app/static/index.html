@@ -131,11 +131,11 @@
         <span class="userscript-banner-icon" aria-hidden="true"><svg class="ico"><use href="#i-bell"/></svg></span>
         <div class="userscript-banner-text">
           <span class="label-row">
-            <strong id="userscript-banner-title">Sketchfab Userscript not detected</strong>
+            <strong id="userscript-banner-title">Optional tip: import models from Sketchfab</strong>
             <span role="button" tabindex="0" class="help-btn" data-help="sketchfab_userscript" aria-label="What does the Sketchfab userscript do?">?</span>
           </span>
           <span class="userscript-banner-sub" id="userscript-banner-sub">
-            Adds a 1-click <em>Import to HoloBurn</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.
+            Only if you use Sketchfab 3D models: a small add-on script puts an <em>Import to HoloBurn</em> button on their pages. Your browser needs Tampermonkey or Violentmonkey for it.
           </span>
         </div>
       </div>
@@ -1889,6 +1889,8 @@
             </div>
             <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
           </div>
+          <p class="hint">Photos lose detail in black and white. Logos and drawings with strong contrast look best. For a photo, try Grey shades.</p>
+            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span> <span role="button" tabindex="0" class="help-btn" data-help="art2d_shades" aria-label="Help: Grey shades">?</span></label>
           <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1942,7 +1944,6 @@
               <label class="hidden" data-art-repeat="ring">Copies <input type="number" name="repeat_count" value="6" min="2" max="36" step="1" required /></label>
               <label class="hidden" data-art-repeat="grid">Gap (mm) <input type="number" name="repeat_gap" value="0" min="0" max="60" step="any" required /></label>
             </div>
-            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span> <span role="button" tabindex="0" class="help-btn" data-help="art2d_shades" aria-label="Help: Grey shades">?</span></label>
             <div class="btn-row">
               <button type="button" class="btn secondary small" id="btn-art2d-fit-ring" title="The largest size that shows the whole picture between the hub and the rim">Fit to Ring</button>
               <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset Layout</button>
@@ -2197,6 +2198,17 @@
           <div class="list-work mix-work">
           <p class="hint mix-lede">Put music, video and other files on the same disc as your picture. A computer opens it like a normal data disc.</p>
 
+          <div class="mixtape-convert hidden" id="mixtape-next">
+            <div class="mixtape-convert-head">
+              <strong>Next: make the disc</strong>
+              <p class="hint" id="mixtape-next-step"></p>
+            </div>
+            <div class="mixtape-convert-row">
+              <button type="button" class="btn accent hidden" id="mixtape-next-cd">Make a music CD</button>
+              <button type="button" class="btn secondary" id="mixtape-next-2d">Make the picture in 2D Art</button>
+            </div>
+          </div>
+
           <!-- Upload & Asset Library Staging -->
           <div class="mixtape-upload-section">
             <div class="mixtape-upload-toolbar">
@@ -2335,7 +2347,6 @@
             <div class="mixtape-warn-banner hidden" id="mixtape-warn-banner-files" role="status"></div>
             <div class="mixtape-warn-banner hidden" id="mixtape-renamed" role="status"></div>
             <div class="mixtape-warn-banner hidden" id="mixtape-large-file" role="status"></div>
-            <p class="hint hidden" id="mixtape-next-step"></p>
           </div>
 
           <div class="mixtape-master-bar" id="mixtape-master-bar">
@@ -3215,6 +3226,7 @@
               <button type="button" class="btn secondary big hidden" id="btn-lib-load-tilt">Load in Tilt <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               <button type="button" class="btn secondary big hidden" id="btn-lib-load-2d">Load in 2D Art <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
               <button type="button" class="btn accent big lib-load-btn" id="btn-lib-load-model"><svg class="ico ico-sm"><use href="#i-sparkle"/></svg> <span>Load in Create</span> <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button>
+              <p class="hint hidden" id="lib-load-hint">2D Art puts the photo on a disc. Tilt is for pictures that change as you turn the disc.</p>
             </div>
           </aside>
         </div>
@@ -3234,6 +3246,13 @@
         <div class="gen-split out-split">
           <div class="list-work">
             <p class="hint hidden" id="out-storage-note"></p>
+            <div class="burn-done hidden" id="out-burn-result" role="status">
+              <div>
+                <strong id="out-burn-result-title"></strong>
+                <p class="hint" id="out-burn-result-text"></p>
+              </div>
+              <button type="button" class="btn secondary small" id="btn-burn-result-dismiss">Dismiss</button>
+            </div>
             <div id="outputs-list"></div>
           </div>
           <aside class="insp out-insp" aria-label="Burn">
@@ -3253,7 +3272,6 @@
                   </span>
                 </div>
                 <p class="hint hidden" id="out-drive-note"></p>
-                <p class="hint hidden" id="out-burn-result" role="status"></p>
               </section>
               <section class="isec" id="active-burn-bar">
                 <header class="isec-head"><h3 class="isec-title">Active Burn Config</h3><button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></header>
@@ -4160,6 +4178,7 @@
       </button>
       <span class="console-last" id="console-last"></span>
       <button type="button" class="btn danger small hidden" id="btn-cancel-job">Cancel Job</button>
+      <button type="button" class="btn accent small hidden" id="btn-job-burn">Go to burn</button>
       <button type="button" class="console-sb" id="btn-collapse-console" aria-controls="console-panel" aria-expanded="false"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-terminal"/></svg> <span>Console</span> <svg class="ico ico-sm console-chev" aria-hidden="true"><use href="#i-chev-up"/></svg></button>
     </div>
   </section>
@@ -4216,7 +4235,7 @@
   <div class="modal preview-modal hidden" id="spindle-modal" role="dialog" aria-modal="true" aria-labelledby="spindle-modal-title">
     <div class="card preview-modal-card confirm-modal-card">
       <div class="card-head">
-        <h2 id="spindle-modal-title">New spindle detected</h2>
+        <h2 id="spindle-modal-title">New pack of blank discs?</h2>
       </div>
       <form id="spindle-form" autocomplete="off">
         <p id="spindle-modal-text" class="help-desc"></p>
@@ -4237,9 +4256,9 @@
           </label>
         </div>
         <div class="actions">
-          <button type="button" class="btn secondary" id="btn-spindle-later">Not now</button>
-          <button type="submit" class="btn accent" id="btn-spindle-create">Create Batch</button>
-          <button type="button" class="btn accent hidden" id="btn-spindle-use" formnovalidate title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
+          <button type="button" class="btn accent" id="btn-spindle-later">Skip</button>
+          <button type="submit" class="btn secondary" id="btn-spindle-create">Track this pack</button>
+          <button type="button" class="btn secondary hidden" id="btn-spindle-use" formnovalidate title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
         </div>
       </form>
     </div>

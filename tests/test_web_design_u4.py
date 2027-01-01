@@ -121,13 +121,13 @@ check(why(used) === "", "a test burn writes nothing: " + why(used));
 
 def test_a_finished_burn_stays_in_the_drive_section():
     run("""
-const line = { textContent: "", classList: { toggle: () => {} } };
-const $ = (s) => s === "#out-burn-result" ? line : { textContent: "a\\n[error] laser fault" };
+const line = { textContent: "", classList: { toggle: () => {} } }, head = {};
+const $ = (s) => s === "#out-burn-result-text" ? line : s === "#out-burn-result" ? line : s === "#out-burn-result-title" ? head : { textContent: "a\\n[error] laser fault", addEventListener: () => {} };
 """ + func("showBurnResult") + """
 showBurnResult("failed", { meta: {} }, "Burn (growisofs) holo.iso @ 4x");
 check(line.textContent.startsWith("Burn failed: holo.iso. [error] laser fault See the console"), line.textContent);
 showBurnResult("done", { meta: { output_id: "x" } }, "Burn CD (xorriso) a.iso @ 16x");
-check(line.textContent === "Burn finished: a.iso. Look at the disc under one small light, then log the result in Batches.", line.textContent);
+check(head.textContent === "Your disc is ready" && line.textContent.startsWith("a.iso is burned."), line.textContent);
 showBurnResult("done", { meta: {} }, "[TEST BURN] Burn (growisofs) a.iso @ 4x");
 check(line.textContent === "Test burn finished: a.iso. Nothing was written to the disc.", line.textContent);
 """)
