@@ -14,6 +14,7 @@ from jsharness import block, func, run  # noqa: E402
 STUBS = r"""
 let siteAuth = {}; const loadSiteAuth = async () => {}; const authCode = () => "";
 const rwBurnNeedsNoApproval = async () => false;
+const ensureSimulationAck = async () => true;
 const discChoiceFor = async () => ({ slots: [], selected: 1 });
 const syncBurnSpeeds = () => {}; const driveDiscIsCd = () => false; const appSettings = {}; const testBurnOn = () => false;
 const outState = { items: [{ id: "a" }] }; const cdCapacityLine = () => null; const plainMediaType = (t) => t || "";

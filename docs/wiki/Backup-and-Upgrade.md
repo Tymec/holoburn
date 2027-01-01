@@ -61,7 +61,9 @@ The list that says which batch a preset belongs to (`preset_meta.json`) is kept 
 
 ## Upgrade
 
-Wait until no build or burn is running. If the install script made your setup, you can run it again. Or, in the folder with `docker-compose.yaml`:
+Wait until no build or burn is running. Then stop HoloBurn and [back up](#copy-the-whole-folder) the data folder. Do this before a new major version such as 2.0, and keep that backup: you need it to go back.
+
+If the install script made your setup, you can run it again. Or, in the folder with `docker-compose.yaml`:
 
 ```bash
 docker compose pull
@@ -77,7 +79,19 @@ docker compose -f docker-compose.nodrive.yaml up -d
 
 Your data stays. Update the [render worker](Render-Worker.md#keep-both-up-to-date) at the same time if you use one. The [changelog](../../CHANGELOG.md) lists what is new and what you need to change.
 
-To stay on one version, replace `latest` in the image name with a version number, such as `ghcr.io/tymec/holoburn:1.3`.
+To stay on one version, replace `latest` in the image name with a version number, such as `ghcr.io/tymec/holoburn:2.0`.
+
+### Go back to 1.8.0
+
+You need the backup you made before the upgrade. Discs, batches and settings changed after it are not in it.
+
+1. Stop HoloBurn: `docker compose stop`.
+2. Keep the new data aside: `sudo mv data data-2.0`.
+3. Unpack your backup: `sudo tar -xzf holoburn-backup.tar.gz`. Your ISOs are in `data-2.0/outputs`; move back the ones you need.
+4. In `docker-compose.yaml`, change the image to `ghcr.io/tymec/holoburn:1.8.0`, and the worker's to `ghcr.io/tymec/holoburn-worker:1.8.0` if you use one.
+5. Start it: `docker compose up -d`.
+
+On Windows and macOS, use `docker compose -f docker-compose.nodrive.yaml`, change the image in that file, and leave out `sudo`. Don't run the install script while you stay on 1.8.0, because it changes the image back to `latest`.
 
 ### From HoloDisc Studio to HoloBurn 1.3
 

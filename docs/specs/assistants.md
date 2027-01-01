@@ -280,6 +280,7 @@ Constraints for the whole section:
 | `GET /api/settings` | **`lookup(settings)`** | Safe allow-list only (§10.2.4). Never returns tokens or keys. |
 | `POST /api/settings` | **`update_settings`** | Allow-list only. AI, HF and worker fields are not accepted. |
 | `POST /api/settings/lr-pair` | **`preset(set_lr_pair)`** | |
+| `POST /api/settings/simulation-ack` | excluded: owner only | The owner confirms once that the Simulation switch of 1.8.0 is gone (a key gets 403). |
 | `GET /api/batches` · `GET /api/batch` | **`lookup(batches)`** · **`lookup(batch)`** | |
 | `POST /api/batches` · `POST /api/batches/select` | **`batch(create)`** · **`batch(select)`** | |
 | `POST /api/batch` | **`batch(update\|count)`**, `log_batch_outcome` | `action=reset` goes through **`delete(batch_reset)`**. |

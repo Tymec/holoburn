@@ -503,7 +503,11 @@ def startup_checks(
         )
     if not marker.exists():
         # The marker lets a seed wipe the folder, so it only goes into one that holds nothing (but the mock's own state).
-        found = sorted(p.name for p in data.iterdir() if p.name != "mock") if data.exists() else []
+        try:
+            from mock_drive.data_dir import data_entries
+        except ImportError:
+            from app.mock_drive.data_dir import data_entries
+        found = data_entries(data)
         if found:
             raise SystemExit(
                 f"HOLOBURN_MOCK=1 but {data} is not empty ({', '.join(found[:5])}{', ...' if len(found) > 5 else ''}) and has no "
