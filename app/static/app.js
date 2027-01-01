@@ -1090,7 +1090,15 @@ function announceJobEnd(status, job, title) {
   if (status === "failed") toast(`${title} failed. Open the console for the reason.`, "err");
   else if (status !== "done") return;
   else if (!String(job?.kind || "").startsWith("generate-")) toast(`${title} finished`, "ok");
-  else toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
+  else {
+    toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
+    // The toast goes away; this stays on every screen until the next job.
+    const go = $("#btn-job-burn");
+    if (go) {
+      go.onclick = () => { go.classList.add("hidden"); showOutput(job.meta?.output_dir); };
+      go.classList.remove("hidden");
+    }
+  }
 }
 // The end of a burn, kept above the ISO list until dismissed or a new job: on a phone the console is closed.
 function showBurnResult(status, job, title) {
@@ -1126,6 +1134,7 @@ async function attachJob(jobId, title = null, old = false) {
   if (started) {
     setConsoleCollapsed(false, false);
     $("#out-burn-result")?.classList.add("hidden");
+    $("#btn-job-burn")?.classList.add("hidden");
   }
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
@@ -1355,13 +1364,13 @@ async function offerNewSpindle(d) {
   }
   $("#spindle-existing")?.classList.toggle("hidden", !unclaimed.length);
   setSpindlePrimary(unclaimed.length > 0);
-  $("#spindle-modal-text").textContent = `This blank is ${mid} (${type}), which no batch has yet. How many discs are in the pack?`;
+  $("#spindle-modal-text").textContent = `This blank ${type} is new to HoloBurn. You can skip this and burn it. To count the discs left in your pack and keep its settings, say how many discs are in it.`;
+  $("#spindle-modal-text").title = `Disc ID: ${mid}`;
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
   modal.classList.remove("hidden");
   if (unclaimed.length) return pick?.focus();
-  $("#spindle-total").focus();
-  $("#spindle-total").select();
+  $("#btn-spindle-later").focus(); // Enter skips: tracking a pack is optional
 }
 // With a batch this disc could belong to, "Use this batch" is the main and Enter action, and creating a second one is not.
 function setSpindlePrimary(useExisting) {
@@ -1370,8 +1379,10 @@ function setSpindlePrimary(useExisting) {
   use.classList.toggle("hidden", !useExisting);
   use.type = useExisting ? "submit" : "button";
   create.type = useExisting ? "button" : "submit";
-  create.textContent = useExisting ? "Create New Batch" : "Create Batch";
-  create.classList.toggle("accent", !useExisting);
+  create.textContent = useExisting ? "Track as a new pack" : "Track this pack";
+  const skip = $("#btn-spindle-later");
+  skip?.classList.toggle("accent", !useExisting);
+  skip?.classList.toggle("secondary", useExisting);
   create.classList.toggle("secondary", useExisting);
 }
 function closeSpindleDialog(dismiss) {

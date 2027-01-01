@@ -4177,6 +4177,7 @@
       </button>
       <span class="console-last" id="console-last"></span>
       <button type="button" class="btn danger small hidden" id="btn-cancel-job">Cancel Job</button>
+      <button type="button" class="btn accent small hidden" id="btn-job-burn">Go to burn</button>
       <button type="button" class="console-sb" id="btn-collapse-console" aria-controls="console-panel" aria-expanded="false"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-terminal"/></svg> <span>Console</span> <svg class="ico ico-sm console-chev" aria-hidden="true"><use href="#i-chev-up"/></svg></button>
     </div>
   </section>
@@ -4233,7 +4234,7 @@
   <div class="modal preview-modal hidden" id="spindle-modal" role="dialog" aria-modal="true" aria-labelledby="spindle-modal-title">
     <div class="card preview-modal-card confirm-modal-card">
       <div class="card-head">
-        <h2 id="spindle-modal-title">New spindle detected</h2>
+        <h2 id="spindle-modal-title">New pack of blank discs?</h2>
       </div>
       <form id="spindle-form" autocomplete="off">
         <p id="spindle-modal-text" class="help-desc"></p>
@@ -4254,8 +4255,8 @@
           </label>
         </div>
         <div class="actions">
-          <button type="button" class="btn secondary" id="btn-spindle-later">Not now</button>
-          <button type="submit" class="btn accent" id="btn-spindle-create">Create Batch</button>
+          <button type="button" class="btn accent" id="btn-spindle-later">Skip</button>
+          <button type="submit" class="btn secondary" id="btn-spindle-create">Track this pack</button>
           <button type="button" class="btn accent hidden" id="btn-spindle-use" formnovalidate title="Give this disc's media ID to the chosen batch and make it the active batch">Use this batch</button>
         </div>
       </form>

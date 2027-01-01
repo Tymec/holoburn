@@ -357,7 +357,8 @@ button.drive-pill:hover { background: var(--raised); color: var(--text); }
   .console-title { flex: 1 1 auto; margin-left: 0; }
   /* Little room: the dot and percent say it runs, and the terminal icon says Console. */
   .console-sb > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .console-bar[data-status="running"] #console-job-status { display: none; }
+  .console-bar[data-status="running"] #console-job-status,
+  .console-bar[data-status="done"] :is(#console-job-status, #console-pct) { display: none; }
   .console-bar.is-plain .console-title { flex: none; }
   .console-bar.is-plain .console-title strong { display: none; }
   .console-bar.is-plain .console-last { display: block; }
@@ -1367,7 +1368,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   font-family: var(--mono); color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.console-bar #btn-cancel-job { height: 26px; flex: none; }
+.console-bar :is(#btn-cancel-job, #btn-job-burn) { height: 26px; flex: none; }
 .console-bar.is-plain .console-last { font-family: var(--font); color: var(--text); }
 .console-sb {
   display: inline-flex; align-items: center; gap: var(--s2); flex: none;
