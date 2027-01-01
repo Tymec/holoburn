@@ -880,12 +880,30 @@ document.addEventListener("click", (e) => {
 });
 
 // The status bar shows the newest log line, so the panel can stay closed.
+// A progress line in plain words, with the time left when the line says or shows it. null: not a progress line.
+// The raw lines stay in the Console.
+function plainProgress(line) {
+  const left = (s) => (s < 60 ? "under 1 min left" : `${Math.ceil(s / 60)} min left`);
+  const build = /^block (\d+)\/(\d+),.*elapsed=([\d.]+)s/.exec(line);
+  if (build) {
+    const [done, total, spent] = build.slice(1).map(Number);
+    return "Building image" + (done > total * 0.02 && spent > 3 ? `, ${left(spent * (total - done) / done)}` : "");
+  }
+  const burn = /remaining (\d+):(\d\d)/.exec(line);
+  if (burn) return `Burning disc, ${left(burn[1] * 60 + Number(burn[2]))}`;
+  if (/^\s*\d+\/\d+ \(\s*[\d.]+%\) @|^Wrote \d+ of \d+ MB|MB written|UPDATE : Writing:/.test(line)) return "Burning disc";
+  if (/^(\$ |fast raw|dispersion |Running )/.test(line)) return "Preparing";
+  return null;
+}
+
 function setConsoleLastLine(line) {
   const el = $("#console-last");
   if (!el) return;
-  const shown = stripHelpMarkers(line);
-  el.textContent = shown;
-  el.title = shown;
+  const raw = stripHelpMarkers(line);
+  const plain = $("#console-job-status").textContent === "Running" ? plainProgress(raw) : null;
+  el.textContent = plain || raw;
+  el.title = plain || raw;
+  el.closest(".console-bar")?.classList.toggle("is-plain", !!plain);
 }
 
 function setConsoleProgress(pct, state = "running") {
@@ -1014,6 +1032,9 @@ function setConsoleStatus(status, title, queuePosition = null, say = true) {
   if (title) $("#console-job-title").textContent = title;
   const word = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Stopped: HoloBurn restarted" }[status];
   $("#console-job-status").textContent = status === "queued" ? queueLabel(queuePosition) : word || status || "";
+  const bar = $("#console-job-status").closest?.(".console-bar");
+  if (bar) bar.dataset.status = status || "";
+  if (status !== "running" && bar?.classList.contains("is-plain")) setConsoleLastLine(""); // "Burning disc" is over
   const dot = $("#job-dot");
   dot.className = "dot " + (status === "running" || status === "queued" ? "run" : status === "done" ? "ok" : status === "failed" ? "err" : "warn");
   $("#btn-cancel-job").classList.toggle("hidden", !(status === "running" || status === "queued"));
