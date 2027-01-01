@@ -73,7 +73,9 @@ def check_safe(data_dir: Path) -> None:
         return
     if data_dir.exists() and not data_dir.is_dir():
         raise SeedError(f"{data_dir} is not a folder.", 409)
-    found = sorted(p.name for p in data_dir.iterdir() if p.name != "mock") if data_dir.exists() else []
+    from .data_dir import data_entries
+
+    found = data_entries(data_dir)
     if found:
         names = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
         raise SeedError(f"{data_dir} is not empty ({names}) and has no .holoburn-mock marker: it may be real data. A seed would replace it, so it refuses.", 409)
