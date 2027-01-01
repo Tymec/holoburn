@@ -67,3 +67,60 @@ jobs:
           cd "$RUNNER_TEMP/holoburn"
           docker compose logs --tail 50
           docker compose down
+
+  # The real thing on macOS. GitHub's Intel runners can run Linux containers in Colima (a virtual machine);
+  # the Arm ones cannot start a virtual machine. Docker Desktop itself is not tested.
+  real-mac:
+    name: Real install on macOS (Intel, Colima)
+    runs-on: macos-15-intel
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start Docker in Colima
+        run: |
+          brew install colima docker docker-compose
+          mkdir -p ~/.docker/cli-plugins
+          ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+          colima start --cpu 3 --memory 6 || { colima delete -f; colima start --cpu 3 --memory 6; }
+          docker version
+          docker compose version
+        timeout-minutes: 35
+      - name: Install, piped into sh as on the website
+        run: cat install.sh | sh -s -- --yes --dir "$HOME/holoburn-try"
+        timeout-minutes: 20
+      - name: The app answers
+        run: |
+          curl -fsS http://127.0.0.1:8765/healthz
+          curl -fsS -o /dev/null http://localhost:8765/
+      - name: Running it again keeps the settings and the data
+        run: |
+          dir="$HOME/holoburn-try"
+          sudo touch "$dir/data/keep"
+          cp "$dir/.env" "$RUNNER_TEMP/settings"
+          sh install.sh --yes --dir "$dir"
+          cmp "$dir/.env" "$RUNNER_TEMP/settings"
+          test -f "$dir/data/keep"
+          curl -fsS http://127.0.0.1:8765/healthz
+        timeout-minutes: 20
+      # Run by hand only: it tests what holoburn.com serves, not this checkout. expect presses Enter at each question.
+      - name: The command from the website as written, answering with Enter
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          (cd "$HOME/holoburn-try" && docker compose down)
+          expect <<'EXPECT'
+          set timeout 600
+          spawn sh -c {curl -fsSL https://holoburn.com/install.sh | sh}
+          expect {
+            -re {\]: $} { send "\r"; exp_continue }
+            timeout { exit 1 }
+            eof
+          }
+          exit [lindex [wait] 3]
+          EXPECT
+          curl -fsS http://127.0.0.1:8765/healthz
+        timeout-minutes: 12
+      - if: always()
+        run: |
+          for dir in "$HOME/holoburn-try" "$HOME/holoburn"; do
+            if [ -d "$dir" ]; then (cd "$dir" && docker compose logs --tail 50 && docker compose down) || true; fi
+          done
