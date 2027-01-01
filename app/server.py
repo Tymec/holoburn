@@ -660,6 +660,19 @@ def _set_output_disc_id(out_dir: Path, iso_id: str) -> None:
 
 
 AUTO_PROJECT_KINDS = {"generate-hologram": "3D Hologram", "generate-tilt": "Tilt", "generate-2d": "2D Art", "generate-zoetrope": "Zoetrope"}
+# What a build is called when nobody typed a name: the form values in index.html and the API defaults.
+DEFAULT_OUTPUT_NAMES = ("hologram", "my-holo", "tilt-disc", "tilt-art", "disc-art", "zoetrope-disc", "my-zoetrope")
+
+
+def _name_key(name: Any) -> str:
+    """A name as compared between a build and a project: slug, without the number a "Taken" suggestion adds."""
+    return re.sub(r"-\d+$", "", slugify(str(name or ""), "").lower())
+
+
+def _typed_name(name: str, lib_name: str) -> str:
+    """The Project Name of a build if somebody typed it, "" for a form or asset default (app.js makes that from the asset's name)."""
+    asset = re.sub(r"[^a-z0-9._-]+", "-", lib_name.lower()).strip("-") or "asset"
+    return "" if not _name_key(name) or _name_key(name) in {_name_key(n) for n in (*DEFAULT_OUTPUT_NAMES, asset)} else name
 
 
 def _set_output_meta(out_dir: Path, **fields: Any) -> None:
@@ -688,15 +701,27 @@ def _auto_save_project(job: "Job") -> None:
             return
         payload = {k: proj.get(k) for k in ("kind", "mode", "preset", "library_item_id", "library_item_name", "shader_id", "params")}
         payload["last_output_id"] = out_dir.name
+        lib_name = str(proj.get("library_item_name") or lid)
+        default_name = f"{lib_name} ({AUTO_PROJECT_KINDS[job.kind]})"
+        typed = _typed_name(str(proj.get("name") or ""), lib_name)
+
+        def named_so(p: dict[str, Any]) -> bool:
+            return not typed or _name_key(p.get("name")) == _name_key(typed)
+
         target = None
         asked = str(job.meta.get("project_id") or "")
         if asked:
             loaded = load_project(DATA_DIR, asked)
-            if loaded and str(loaded.get("library_item_id") or "") == lid and loaded.get("kind") == kind:
+            if loaded and str(loaded.get("library_item_id") or "") == lid and loaded.get("kind") == kind and named_so(loaded):
                 target = loaded  # the settings the request was made from (checked: same asset and kind)
         if target is None:
-            target = next((p for p in list_projects(DATA_DIR, LIBRARY_DIR)
-                           if p.get("auto") and p.get("kind") == kind and str(p.get("library_item_id") or "") == lid), None)
+            same = [p for p in list_projects(DATA_DIR, LIBRARY_DIR)
+                    if p.get("kind") == kind and str(p.get("library_item_id") or "") == lid]
+            if typed:
+                target = next((p for p in same if named_so(p)), None)
+            else:  # the automatic project, not one that was made for a typed name
+                autos = [p for p in same if p.get("auto")]
+                target = next((p for p in autos if p.get("name") == default_name), autos[0] if autos else None)
         if target is not None and not target.get("auto"):
             payload = {"last_output_id": out_dir.name}  # the owner's own project: only the link to its latest ISO
         else:
@@ -704,7 +729,7 @@ def _auto_save_project(job: "Job") -> None:
         if target is not None:
             payload["id"] = target["id"]
         else:
-            payload["name"] = f"{proj.get('library_item_name') or lid} ({AUTO_PROJECT_KINDS[job.kind]})"
+            payload["name"] = typed or default_name
         saved = save_project(DATA_DIR, LIBRARY_DIR, payload)
         job.meta["project_id"] = saved["id"]
         _set_output_meta(out_dir, project_id=saved["id"])
@@ -3733,6 +3758,17 @@ async def update_batch(
                 raise HTTPException(status_code=404, detail="That batch is gone. Nothing was saved.")
         else:
             b = _load_batch()
+        if isinstance(total, int) and total < int(b.get("total", 0)):
+            if b.get("rewritable"):  # burns overwrite the same discs, so count disc numbers
+                used = max([int(e.get("disc_no") or 0) for e in b.get("history") or []] + [0])
+            else:
+                used = next_disc_no({
+                    **b,
+                    "burned_good": burned_good if isinstance(burned_good, int) else b.get("burned_good", 0),
+                    "void_discs": void_discs if isinstance(void_discs, int) else b.get("void_discs", 0),
+                }) - 1
+            if total < used and action is None:
+                raise HTTPException(status_code=400, detail=f"This batch already has {used} discs logged, so its total cannot be {total}. Enter {used} or more.")
         # (a direct call that leaves it out gets the Form default, not a bool)
         if archived is True and not any(x["id"] != b["id"] and not x["archived"] for x in _load_batches_store()["batches"]):
             raise HTTPException(status_code=409, detail="This is the only batch in use, so it cannot be archived. Add or restore another batch first.")
@@ -8761,6 +8797,16 @@ async def burn_iso(
                 # The guardrail's own verdict: a write-once disc that holds data (any image kind). Not only a disc with a disc ID:
                 # a burned calibration disc (random.iso, random-cd.iso) has none, and a second burn would ruin it.
                 raise HTTPException(status_code=409, detail=f"The disc in the drive is not blank ({gr.get('title') or 'already written'}). Insert a blank disc to burn.")
+            # An image bigger than the disc can never be written, so no override. CD images are checked below, by ATIP.
+            room = (snap.get("capacity_sectors") or 450_000) if gr.get("is_cd") else snap.get("free_sectors") if snap["is_blank"] else None
+            if not is_cd_iso and isinstance(room, int) and room > 0 and iso_sectors > room:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"This image is larger than the disc in the drive ({iso_sectors * 2048 / 1e9:.2f} GB on a "
+                        f"{room * 2048 / 1e9:.2f} GB disc). Insert a larger disc."
+                    ),
+                )
             if (audio or not force_override) and gr.get("format") and gr["format"] != iso_format:
                 target = {"bdr": "25 GB BD-R HTL", "cd": "CD-R"}.get(iso_format, "4.7 GB DVD-R")
                 raise HTTPException(
