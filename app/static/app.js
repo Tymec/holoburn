@@ -18714,13 +18714,19 @@ function toggleOpticalTurntable() {
 
     const next = $("#mixtape-next-step");
     if (next) {
-      next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "These songs go on the next CD you generate in 2D Art or Zoetrope."
+      const songs = mixtapeState.files.length > 0 && mixtapeState.files.every((f) => !f.path && /\.(mp3|wav|flac|m4a|aac|ogg|opus|wma|aiff?)$/i.test(f.name));
+      const musicCd = songs && !mixtapeState.cd_player && !mixtapeState.bd_player && !mixtapeState.hidden && !(mixtapeIsCd() && mixtapeState.cd_problem);
+      next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "Generate a CD in 2D Art or Zoetrope. These songs go on it as music tracks, so CD players can play it (not tried in a real CD player yet). Burn it on a blank CD-R."
         : mixtapeState.cd_player ? "Not on any disc yet. Turn on Add these files to new discs, then Generate a CD in 2D Art or Zoetrope."
+        : musicCd ? "Want a disc that plays in a CD player? Press Make a music CD: your songs become CD tracks, with the picture around them (not tried in a real CD player yet). It needs a blank CD-R. Other disc types hold the songs as files."
         : mixtapeState.bd_player && mixtapeState.enabled ? "This film goes on the next disc you generate."
         : mixtapeState.bd_player ? "Not on any disc yet. Turn on Add these files to new discs, then generate a disc. Or add the film to a finished ISO under Add to an Existing ISO."
-        : mixtapeState.enabled ? "These files go on the next disc you generate."
+        : mixtapeState.enabled ? "These files go on the next disc you generate (3D Hologram, Tilt, 2D Art or Zoetrope)."
         : "Not on any disc yet. Turn on Add these files to new discs, then Generate on a disc tab (3D Hologram, Tilt, 2D Art or Zoetrope). Or add them to a finished ISO under Add to an Existing ISO.";
-      next.classList.toggle("hidden", !mixtapeState.files.length);
+      $("#mixtape-next").classList.toggle("hidden", !mixtapeState.files.length);
+      $("#mixtape-next-cd").classList.toggle("hidden", !musicCd);
+      $("#mixtape-next-2d").classList.toggle("accent", !musicCd);
+      $("#mixtape-next-2d").classList.toggle("secondary", musicCd);
     }
 
     syncMixtapeKindText();
@@ -19222,6 +19228,20 @@ function toggleOpticalTurntable() {
 
   $("#mixtape-preset-select")?.addEventListener("change", (e) => {
     loadMixtapeStaging(e.target.value);
+  });
+
+  $("#mixtape-next-2d")?.addEventListener("click", () => switchTab("art2d"));
+  // A CD preset in 2D Art is what makes songs into CD tracks (the player is picked with it, or turned on here).
+  $("#mixtape-next-cd")?.addEventListener("click", async () => {
+    const cd = presetsById.has("cd-80") ? "cd-80" : [...presetsById.values()].find((p) => p.media_type === "cd")?.id;
+    if (!cd) return toast("No CD preset is available.", "warn");
+    if (!mixtapeState.enabled) await saveMixtapeConfig({ enabled: true });
+    if (!mixtapeState.player_auto) await saveMixtapeConfig({ cd_player: true });
+    switchTab("art2d");
+    const form = $("#form-art2d");
+    const sel = form.querySelector('[name="preset"]');
+    sel.dataset.userChanged = "1";
+    setFormPreset(form, cd);
   });
 
   // The rings are those of the form in use: follow its preset when it changes and when its tab is opened.
