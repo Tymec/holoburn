@@ -3245,6 +3245,13 @@
         <div class="gen-split out-split">
           <div class="list-work">
             <p class="hint hidden" id="out-storage-note"></p>
+            <div class="burn-done hidden" id="out-burn-result" role="status">
+              <div>
+                <strong id="out-burn-result-title"></strong>
+                <p class="hint" id="out-burn-result-text"></p>
+              </div>
+              <button type="button" class="btn secondary small" id="btn-burn-result-dismiss">Dismiss</button>
+            </div>
             <div id="outputs-list"></div>
           </div>
           <aside class="insp out-insp" aria-label="Burn">
@@ -3264,7 +3271,6 @@
                   </span>
                 </div>
                 <p class="hint hidden" id="out-drive-note"></p>
-                <p class="hint hidden" id="out-burn-result" role="status"></p>
               </section>
               <section class="isec" id="active-burn-bar">
                 <header class="isec-head"><h3 class="isec-title">Active Burn Config</h3><button type="button" class="btn secondary small" id="btn-edit-burn-settings"><svg class="ico ico-sm"><use href="#i-sliders"/></svg> Edit in Settings <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></header>

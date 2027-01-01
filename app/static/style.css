@@ -1827,7 +1827,11 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .out-split .insp { grid-template-rows: minmax(0, 1fr) auto; }
 .out-foot.actions { grid-template-columns: minmax(0, 1fr); }
 .out-foot .hint { margin: 0; }
-#out-burn-why.is-warn, #out-burn-result.is-warn, .out-fit-warn { color: var(--warn); }
+#out-burn-why.is-warn, .out-fit-warn { color: var(--warn); }
+.burn-done { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); padding: 10px 12px; margin-bottom: var(--s3);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: var(--r-lg); background: var(--ok-soft); }
+.burn-done .hint { margin: 2px 0 0; }
+.burn-done.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--surface); }
 .burn-dialog-target { margin-top: var(--s3); }
 .modal .burn-dialog-target .out-target-thumb { width: 140px; height: 140px; object-fit: contain; }
 /* One column (phone, tablet): the list is long, so the Burn button stays at the bottom of the window. */

@@ -1071,20 +1071,25 @@ function announceJobEnd(status, job, title) {
   else if (!String(job?.kind || "").startsWith("generate-")) toast(`${title} finished`, "ok");
   else toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
 }
-// The end of a burn, kept in the Drive section: on a phone the console is closed.
+// The end of a burn, kept above the ISO list until dismissed or a new job: on a phone the console is closed.
 function showBurnResult(status, job, title) {
   const el = $("#out-burn-result");
   if (!el) return;
   const test = String(title).startsWith("[TEST BURN]");
   const name = String(title).match(/Burn (?:BD-R |CD )?\([^)]*\) (.+) @ /)?.[1] || String(title);
   const last = ($("#console-output")?.textContent || "").trim().split("\n").pop();
+  const disc = !test && !!job.meta?.output_id;
   const done = test ? `Test burn finished: ${name}. Nothing was written to the disc.`
-    : `Burn finished: ${name}.${job.meta?.output_id ? " Look at the disc under one small light, then log the result in Batches." : ""}`;
+    : disc ? `${name} is burned. To see the picture, hold the disc under a single lamp or in the sun and tilt it. Then log the result in Batches.`
+      : `Burn finished: ${name}.`;
   const failed = `${test ? "Test burn" : "Burn"} failed: ${name}. ${last} See the console; do not reuse the disc unless the log says nothing was written.`;
-  el.textContent = status === "done" ? done : status === "failed" ? failed : "";
-  el.classList.toggle("hidden", !el.textContent);
+  const text = status === "done" ? done : status === "failed" ? failed : "";
+  $("#out-burn-result-title").textContent = status === "failed" ? "Burn problem" : disc ? "Your disc is ready" : test ? "Test burn done" : "Burn done";
+  $("#out-burn-result-text").textContent = text;
+  el.classList.toggle("hidden", !text);
   el.classList.toggle("is-warn", status === "failed");
 }
+$("#btn-burn-result-dismiss")?.addEventListener("click", () => $("#out-burn-result").classList.add("hidden"));
 function showOutput(id) {
   if (id) outState.openId = id;
   switchTab("outputs");
@@ -1097,7 +1102,10 @@ let attachSeq = 0; // the newest attachJob call: an older one that is still wait
 async function attachJob(jobId, title = null, old = false) {
   const seq = ++attachSeq;
   const started = !old && jobId !== currentJobId; // not a reconnect to the job already shown
-  if (started) setConsoleCollapsed(false, false);
+  if (started) {
+    setConsoleCollapsed(false, false);
+    $("#out-burn-result")?.classList.add("hidden");
+  }
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
   const out = $("#console-output");
@@ -1144,7 +1152,6 @@ async function attachJob(jobId, title = null, old = false) {
   }
 
   if (currentJobInfo?.id === jobId && currentJobInfo.uses_drive) { // show "Drive busy…" now, not when it ends
-    $("#out-burn-result")?.classList.add("hidden");
     loadDriveInfo();
   }
 
