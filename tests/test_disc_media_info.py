@@ -1,7 +1,7 @@
 """The disc type never blocks a burn: it only adds an info note (owner rule, 2026-12-17)."""
 import pytest
 
-from app.bluray import analyze_drive_media
+from app.bluray import analyze_drive_media, parse_mediainfo_extra
 
 
 def probe(media, *, blank=True, sectors=None, mid=None, raw_mediainfo=""):
@@ -79,3 +79,17 @@ def test_drive_named_bd_re_does_not_make_a_dvd_r_rewritable():
         raw_info="Device: HL-DT-ST BD-RE BP60NB10", raw_mediainfo="Product: HL-DT-ST BD-RE BP60NB10",
     )
     assert r["is_rewritable"] is False and r["is_bdr"] is False and r["is_dvd"] is True
+
+
+@pytest.mark.parametrize("sectors, spare", [(12219392, False), (11826176, True)])
+def test_used_bd_re_spare_areas_go_by_its_size(sectors, spare):
+    raw = (
+        "INQUIRY:                [PIONEER ][BD-RW   BDR-UD03][1.14]\n"
+        " Mounted Media:         43h, BD-RE\n"
+        "READ FORMAT CAPACITIES:\n"
+        f" formatted:\t\t{sectors}*2048=0\n"
+        " 00h(3000):\t\t11826176*2048=24220008448\n"
+        " Free Blocks:           0*2KB\n"
+        f"READ CAPACITY:          {sectors}*2048=0\n"
+    )
+    assert parse_mediainfo_extra(raw)["has_spare_areas"] is spare

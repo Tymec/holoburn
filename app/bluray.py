@@ -2278,15 +2278,19 @@ def parse_mediainfo_extra(raw_mediainfo: str) -> dict[str, Any]:
         out["polarity_lth"] = True
     if "high-to-low" in low or "htl" in low:
         out["polarity_htl"] = True
-    # Formatted BD-R with spare areas (defect management)
+    # Formatted BD-R with spare areas (defect management). A BD-RE is always formatted, so only its size tells;
+    # the mounted media line is checked because the drive's own name ("BD-RW") also contains "bd-r".
+    mounted = (out["mounted_media"] or "").lower()
     if (
         "spare area" in low
         or "defect management" in low
         or "srm+pow" in low
-        or ("formatted" in low and "unformatted" not in low and "bd-r" in low)
+        or ("formatted" in low and "unformatted" not in low and "bd-r" in mounted and "bd-re" not in mounted)
     ):
         out["has_spare_areas"] = True
-    if out["free_sectors"] is not None and 11_000_000 <= out["free_sectors"] <= 12_050_000:
+    readable = re.search(r"READ CAPACITY:\s*(\d+)\s*\*", text)  # a used disc has no free blocks left to count
+    sizes = (out["free_sectors"], int(readable.group(1)) if readable else None)
+    if any(n is not None and 11_000_000 <= n <= 12_050_000 for n in sizes):
         # 11,826,176 sectors is the canonical BD-R formatted-with-spare-areas capacity
         out["has_spare_areas"] = True
     return out
