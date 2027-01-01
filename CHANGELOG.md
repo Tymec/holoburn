@@ -6,6 +6,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ## [Unreleased]
 
+## [2.0.0] - 2027-01-01
+
 ### Before you upgrade
 
 - **Back up first.** Stop HoloBurn and copy its data folder. The [backup guide](https://github.com/Tymec/holoburn/blob/main/docs/wiki/Backup-and-Upgrade.md) also says how to go back to 1.8.0.
@@ -472,6 +474,8 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 First public release.
 
+[Unreleased]: https://github.com/Tymec/holoburn/compare/v2.0.0...main
+[2.0.0]: https://github.com/Tymec/holoburn/compare/v1.8.0...v2.0.0
 [1.8.0]: https://github.com/Tymec/holoburn/compare/v1.7.0...v1.8.0
 [1.7.0]: https://github.com/Tymec/holoburn/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/Tymec/holoburn/compare/v1.5.0...v1.6.0
