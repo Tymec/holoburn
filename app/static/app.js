@@ -1369,10 +1369,9 @@ async function offerNewSpindle(d) {
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
   modal.classList.remove("hidden");
-  if (unclaimed.length) return pick?.focus();
   $("#btn-spindle-later").focus(); // Enter skips: tracking a pack is optional
 }
-// With a batch this disc could belong to, "Use this batch" is the main and Enter action, and creating a second one is not.
+// With a batch this disc could belong to, "Use this batch" is the form's submit, and creating a second one is not.
 function setSpindlePrimary(useExisting) {
   const use = $("#btn-spindle-use"), create = $("#btn-spindle-create");
   if (!use || !create) return;
@@ -1380,9 +1379,6 @@ function setSpindlePrimary(useExisting) {
   use.type = useExisting ? "submit" : "button";
   create.type = useExisting ? "button" : "submit";
   create.textContent = useExisting ? "Track as a new pack" : "Track this pack";
-  const skip = $("#btn-spindle-later");
-  skip?.classList.toggle("accent", !useExisting);
-  skip?.classList.toggle("secondary", useExisting);
   create.classList.toggle("secondary", useExisting);
 }
 function closeSpindleDialog(dismiss) {
