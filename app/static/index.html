@@ -1889,6 +1889,8 @@
             </div>
             <div class="source-manage"><button type="button" class="btn secondary small" data-goto-library="image" title="Go to Asset Library to import images"><svg class="ico ico-sm"><use href="#i-upload"/></svg> Import in Library <svg class="ico ico-sm ico-go"><use href="#i-go"/></svg></button></div>
           </div>
+          <p class="hint">Photos lose detail in black and white. Logos and drawings with strong contrast look best. For a photo, try Grey shades.</p>
+            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span> <span role="button" tabindex="0" class="help-btn" data-help="art2d_shades" aria-label="Help: Grey shades">?</span></label>
           <div class="bdr-opts-bar hidden" id="art2d-bdr-opts" data-bdr-panel>
             <div class="bdr-opts-head">
               <span class="bdr-pill">BD-R 25GB HTL</span>
@@ -1942,7 +1944,6 @@
               <label class="hidden" data-art-repeat="ring">Copies <input type="number" name="repeat_count" value="6" min="2" max="36" step="1" required /></label>
               <label class="hidden" data-art-repeat="grid">Gap (mm) <input type="number" name="repeat_gap" value="0" min="0" max="60" step="any" required /></label>
             </div>
-            <label class="checkbox-inline"><input type="checkbox" name="shades" value="true" /> Grey shades, as fine dots <span class="muted" data-shades-note>(DVD, experimental; BD-R always has them; on CD: 4 tone levels instead of 2)</span> <span role="button" tabindex="0" class="help-btn" data-help="art2d_shades" aria-label="Help: Grey shades">?</span></label>
             <div class="btn-row">
               <button type="button" class="btn secondary small" id="btn-art2d-fit-ring" title="The largest size that shows the whole picture between the hub and the rim">Fit to Ring</button>
               <button type="button" class="btn secondary small" id="btn-art2d-reset-layout">Reset Layout</button>
