@@ -2421,13 +2421,17 @@ def analyze_drive_media(
     if is_rewritable:
         notes.append("Rewritable discs give a dimmer, lower-contrast image than write-once discs.")
         if not is_blank:
-            notes.append("This disc already holds data, so it may need blanking first (the burn engine reports it if it cannot write).")
+            notes.append("This disc already holds data. Burning will overwrite it, or fail if the burn engine cannot write over it.")
     if is_bd and is_lth:
         notes.append(f"BD-R LTH (organic dye{', ' + eff_mid if eff_mid else ''}) is untested for holograms, results may vary. BD-R HTL is the measured choice.")
     if is_dl and (is_bd or is_dvd):
         notes.append("Dual-layer and multi-layer discs are untested for holograms, results may vary: the second layer's spiral runs the other way.")
     if is_bd and has_spare_areas:
-        notes.append("This BD-R is formatted with spare areas (defect management), which can shift the picture. Untested, results may vary.")
+        notes.append(
+            f"This {'BD-RE' if is_bd_re else 'BD-R'} is formatted with spare areas (defect management), which can shift "
+            "the picture. Untested, results may vary."
+            + (" To format it again without them (this erases it): dvd+rw-format -force -ssa=none /dev/sr0" if is_bd_re else "")
+        )
     if is_cd:
         notes.append(
             "CD takes 2D pictures (2D Art, Zoetrope), not holograms. The picture is etched in the data, and its contrast "
