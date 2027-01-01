@@ -20,7 +20,9 @@ Someone got it working, but the report is missing a step.
 
 ## My drive isn't listed
 
-That only means nobody has reported it yet. Test it in this order, so you find a problem before you use up more discs:
+First check that it writes discs. On Windows, right-click Start, open **Device Manager** and look under **DVD/CD-ROM drives**. A name with DVD±RW, DVDRAM or BD-RE means the drive can write DVDs (DVD±RW means both DVD-R and DVD+R types). A name with only DVD-ROM or CD-RW means it can't.
+
+Not being listed only means nobody has reported it. On Windows and macOS, burn one disc with a built-in preset as in [your first disc](First-Disc.md). On Linux, test it in this order, so you find a problem before you use up more discs:
 
 1. Connect it and open **Drive & Calibrate**. The drive name and the Media ID of a blank should appear.
 2. Run the [calibration wizard](Calibration.md#run-the-wizard). If **Run Timing** and **Run Geometry** finish without errors, the drive can calibrate. It does not yet show that the drive can burn a picture: a few drives burn ordinary data well but fail on pictures.

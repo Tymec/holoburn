@@ -10,6 +10,7 @@
 .hero h1 { margin: 0 0 1.4rem; font: 400 clamp(2.4rem, 4.5vw, 4.6rem)/1.02 var(--display); font-stretch: 134%; letter-spacing: -.03em; }
 .lead { max-width: 33rem; margin-bottom: 1.7rem !important; font-size: clamp(1.08rem, 1.4vw, 1.25rem); line-height: 1.55; }
 .hero .fine { margin-top: 1.1rem; }
+.hero .lead + .fine { margin: 0 0 1rem; }
 .disc-slot { position: relative; width: min(100%, max(18rem, calc(100svh - var(--top) - 9.5rem)), 46rem); aspect-ratio: 1; margin: 0 auto; }
 .poster { position: absolute; inset: -2.2%; width: 104.4%; max-width: none; }
 /* Larger than the disc, so that the glow of the light has room to fade. Its size is used in hero() in landing.js. */
@@ -123,6 +124,8 @@ html:not(.js) .make-stage, .no-gl .make-stage { display: none; }
 .start .actions { margin-top: 1.7rem; }
 .alt { margin-top: 1rem !important; color: var(--muted); }
 .start pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.start .fine { margin: 0 0 .4rem; }
+.start .code + .fine { margin-top: 1rem; }
 
 .foot { border-top: 1px solid var(--border); padding: 3rem var(--edge) 3.5rem; font-size: .97rem; }
 .foot nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: 2rem 1.5rem; margin-bottom: 3rem; }

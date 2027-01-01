@@ -38,7 +38,7 @@ NAV = [
 # Shown in search results and link previews; keep each under 160 characters.
 DESCRIPTIONS = {
     "Home": "Turn 3D models, photos and short animations into holograms on ordinary blank discs. Free, open source and self-hosted in Docker.",
-    "Getting-Started": "Install HoloBurn with Docker on a Linux machine, connect your disc burner and check that everything works.",
+    "Getting-Started": "Install HoloBurn with Docker on Linux, Windows or macOS, connect your disc burner and check that everything works.",
     "First-Disc": "Burn your first holographic disc step by step with a built-in model, from a blank disc to seeing it in 3D.",
     "Calibration": "Measure the track spacing of your discs so HoloBurn can place holograms accurately. It costs one blank disc per spindle.",
     "Burning-and-Viewing": "How to burn a holographic disc with HoloBurn, how to light and hold it so the image appears, and how to film it.",
@@ -459,19 +459,26 @@ def drives_sentence(drives: list[dict]) -> str:
     if not verified:
         return "No drive is confirmed yet."
     name = html.escape(verified[0])
+    reported = sum(d["status"] == "reported" for d in drives)
+    count = {1: "One more is", 2: "Two more are"}.get(reported, f"{reported} more are")
+    also = f"{count} reported working. " if reported else ""
     if len(verified) == 1:
-        return f"One drive is confirmed so far, the {name}. Others may work too."
-    return f"{len(verified)} drives are confirmed so far, including the {name}."
+        return f"One drive is confirmed so far, the {name}. {also}Others may work too."
+    return f"{len(verified)} drives are confirmed so far, including the {name}. {also}".rstrip()
 
 
 def install_example(pages: dict[str, str]) -> str:
     """The install commands from the guide, so that there is only one copy to keep up to date."""
-    for text in (pages.get("Getting-Started", ""), (ROOT / "README.md").read_text("utf-8")):
-        if m := re.search(r"```(?:bash|sh)\n((?:(?!```).)*?docker compose up.*?)```", text, re.S):
-            # The site has its own copy of the compose files: the short address is easier to read.
-            commands = m.group(1).replace(f"{RAW}/docker-compose.", f"{SITE}/docker-compose.")
-            return f"<pre><code>{html.escape(commands)}</code></pre>"
-    raise SystemExit("no install commands found in Getting-Started.md or README.md")
+    text = pages.get("Getting-Started", "")
+    blocks = []
+    for label, fence in (("Linux and macOS:", "bash"), ("Windows (PowerShell):", "powershell")):
+        m = re.search(rf"```{fence}\n((?:(?!```).)*?docker compose up.*?)```", text, re.S)
+        if not m:
+            raise SystemExit(f"no {fence} install commands found in Getting-Started.md")
+        # The site has its own copy of the compose files: the short address is easier to read.
+        commands = m.group(1).replace(f"{RAW}/docker-compose.", f"{SITE}/docker-compose.")
+        blocks.append(f'<p class="fine">{label}</p><div class="code"><pre><code>{html.escape(commands)}</code></pre></div>')
+    return "".join(blocks)
 
 
 # A stylesheet, script, picture or font of the site, named in HTML, CSS or JavaScript

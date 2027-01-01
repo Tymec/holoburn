@@ -3,25 +3,25 @@
 This takes about ten minutes. Pick your path:
 
 - [Linux](#linux-burn-from-holoburn): HoloBurn burns the disc for you.
-- [Windows](#windows-design-in-holoburn-burn-with-another-program): HoloBurn builds the disc image and you burn it with another program. macOS works the same way.
+- [Windows](#windows-design-in-holoburn-burn-with-another-program): you burn the disc image with another program, or with the optional [burn helper](Burn-Helper.md), which is new and not tried on a real drive yet. macOS works the same way.
 
 ## What you need
 
-- A disc burner, internal or USB. See [Supported drives](Supported-Drives.md).
-- Blank discs. See [what to buy](Discs.md#what-to-buy).
+- A disc burner, internal or USB. See [Supported drives](Supported-Drives.md#my-drive-isnt-listed) for how to check that yours can write discs.
+- Blank DVD-R discs, or BD-R with a Blu-ray burner. CDs can't do 3D pictures. See [what to buy](Discs.md#what-to-buy).
 - A phone flashlight or another small bare light, and a room you can make dark.
 - Free disk space. Each DVD image takes 4.7 GB, so leave room for a few.
 - On Linux: Docker, on x86-64 or ARM64 (such as a 64-bit Raspberry Pi). On Windows or macOS: [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 
 ## Install with one command
 
-Install Docker first and start it. Then paste one line. On Linux (Terminal) and macOS:
+Docker is a program that runs HoloBurn in its own box on your computer. Install it first and start it. Then paste one line. On Linux (Terminal) and macOS:
 
 ```sh
 curl -fsSL https://holoburn.com/install.sh | sh
 ```
 
-On Windows, in PowerShell:
+On Windows, in PowerShell (press Start, type `PowerShell`, press Enter):
 
 ```powershell
 irm https://holoburn.com/install.ps1 | iex
@@ -54,17 +54,23 @@ Open `http://localhost:8765`. Press Ctrl+C in the terminal to stop it before you
 
 ## Windows: design in HoloBurn, burn with another program
 
-The container can't reach a disc drive on Windows or macOS. HoloBurn builds the disc image and you burn it elsewhere. That also means calibration and the **Burn** button in HoloBurn don't work on Windows. You use a built-in preset instead. (The optional [burn helper](Burn-Helper.md) makes the **Burn** button work, but it is new and not tried on a real drive yet.)
+The container can't reach a disc drive on Windows or macOS. You burn the disc image with another program, or with the optional [burn helper](Burn-Helper.md), which is new and not tried on a real drive yet. Calibration needs Linux, so you use a built-in preset, and discs may be less sharp.
 
-1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). It needs WSL2 and virtualization turned on in the BIOS. Docker's installer sets up WSL2 for you. Restart if it asks.
-2. Start Docker Desktop and wait until it says it is running. Do this before step 3, every time you restart your PC. If a command says `Cannot connect to the Docker daemon` or `error during connect`, Docker Desktop is not running yet.
-3. Stop the trial container if it is still running (Ctrl+C in its window). Then paste the [Windows line](#install-with-one-command) into PowerShell.
+1. Check that virtualization is on: press Ctrl+Shift+Esc to open Task Manager, go to **Performance > CPU** and look for **Virtualization: Enabled**. If it says Disabled, turn it on in your PC's BIOS.
+2. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/). It needs WSL2, and its installer sets that up. Restart if it asks.
+3. Start Docker Desktop and wait until it says it is running. Do this every time you restart your PC.
+4. If the trial container is still running, press Ctrl+C in its window.
+5. Open PowerShell (press Start, type `PowerShell`, press Enter), paste this line and press Enter:
+   ```powershell
+   irm https://holoburn.com/install.ps1 | iex
+   ```
+6. Open `http://localhost:8765`. The bottom of the left menu says **No drive**. That is expected.
+7. [Make your first disc](First-Disc.md). It tells you which built-in preset to choose and to skip **Calibrate**.
+8. [Download the ISO and burn it](Burning-and-Viewing.md#burn-on-another-computer) with ImgBurn at 2x onto a blank DVD-R.
 
-4. Open `http://localhost:8765`. The bottom of the left menu says **No drive**. That is expected.
-5. [Make your first disc](First-Disc.md). It tells you which built-in preset to choose and to skip **Calibrate**.
-6. [Download the ISO and burn it](Burning-and-Viewing.md#burn-on-another-computer) with ImgBurn at 2x onto a blank disc.
+Something not working? See [Windows problems](Troubleshooting.md#windows-problems).
 
-On macOS the steps are the same. In step 3 use the Linux and macOS line.
+On macOS, skip step 1, open Terminal in step 5 and paste the [Linux and macOS line](#install-with-one-command), and burn with the command under [Burn on another computer](Burning-and-Viewing.md#burn-on-another-computer).
 
 ## Linux: burn from HoloBurn
 
@@ -110,16 +116,29 @@ Everything you make is stored in the `data` folder. [Backup and upgrade](Backup-
 
 ## Other ways to install
 
-Docker Compose by hand. These commands are for Linux with a burner:
+Docker Compose by hand. Run one line at a time. On Linux and macOS:
 
 ```bash
-mkdir holoburn && cd holoburn
+mkdir holoburn
+cd holoburn
 curl -o docker-compose.yaml https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
-curl -o docker-compose.override.yaml https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.drive.yaml
 docker compose up -d
 ```
 
-On Windows, macOS or without a burner, leave out the drive file (the second `curl` line). In Windows PowerShell type `curl.exe`, and `mkdir holoburn` and `cd holoburn` on two lines.
+On Windows, in PowerShell:
+
+```powershell
+mkdir holoburn
+cd holoburn
+curl.exe -o docker-compose.yaml https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.nodrive.yaml
+docker compose up -d
+```
+
+For a burner on Linux, also get the drive file before the last line:
+
+```bash
+curl -o docker-compose.override.yaml https://raw.githubusercontent.com/Tymec/holoburn/main/docker-compose.drive.yaml
+```
 
 The [drive file](../../docker-compose.drive.yaml) expects the burner at `/dev/sr0`, and the container won't start if it isn't there. If yours has another name, change it in that file.
 

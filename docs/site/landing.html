@@ -15,6 +15,7 @@
       <div class="hero-text">
         <h1 id="hero-title">Burn a hologram onto a blank disc</h1>
         <p class="lead">HoloBurn turns a 3D model, a photo or a short animation into disc data. Burn it, hold the disc under one small light, and the picture appears in the reflection.</p>
+        <p class="fine">You need a disc burner and blank DVD-R or Blu-ray discs. CDs can't do 3D pictures.</p>
         <div class="install">
           <div class="systems" role="radiogroup" aria-label="Your system"><label><input type="radio" name="os" id="os-linux" value="linux" checked><span>Linux</span></label><label><input type="radio" name="os" id="os-mac" value="mac"><span>macOS</span></label><label><input type="radio" name="os" id="os-win" value="win"><span>Windows</span></label></div>
           <div class="install-linux">
@@ -27,7 +28,7 @@
           </div>
           <div class="install-win">
             <div class="code"><pre><code>irm https://holoburn.com/install.ps1 | iex</code></pre><button type="button" class="copy">Copy</button></div>
-            <p class="fine">Paste into PowerShell. Needs <a href="https://docs.docker.com/desktop/setup/install/windows-install/">Docker Desktop</a>, installed and running. You burn the discs with another program. <a href="/install.ps1">Read the script</a></p>
+            <p class="fine">Press Start, type PowerShell, press Enter and paste. Needs <a href="https://docs.docker.com/desktop/setup/install/windows-install/">Docker Desktop</a> (it runs HoloBurn on your PC), installed and running. You burn the discs with another program, and they may be less sharp than with calibration on Linux. <a href="/install.ps1">Read the script</a></p>
           </div>
         </div>
         <p class="actions"><a class="button" href="{{page:Getting-Started}}">Get started</a><a class="button" href="#how">See how it works</a></p>
@@ -135,7 +136,7 @@
       <h2 id="kit-title">What you need</h2>
       <ul>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="8" y="12" width="48" height="34" rx="4"/><path d="M18 24l7 6-7 6M30 37h12M22 54h20"/></svg>
-          <h3>A Linux machine with Docker</h3><p>Any one with the burner attached, such as an old desktop or a home server. On Windows and macOS you can <a href="{{page:Getting-Started}}#windows-design-in-holoburn-burn-with-another-program">design discs today</a> and burn them with another program. Burning from there is planned.</p></li>
+          <h3>A computer with Docker</h3><p>HoloBurn burns discs itself on Linux, such as an old desktop or a home server with the burner attached. On <a href="{{page:Getting-Started}}#windows-design-in-holoburn-burn-with-another-program">Windows and macOS</a> you burn the disc image with another program, or with the optional <a href="{{page:Burn-Helper}}">burn helper</a>, which is new and not tried on a real drive yet.</p></li>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="6" y="22" width="52" height="22" rx="4"/><path d="M12 32h34M50 32h2M16 44v4M48 44v4"/></svg>
           <h3>A disc burner</h3><p>Internal or USB. {{drives}} <a href="{{page:Supported-Drives}}">See the drive list</a></p></li>
         <li><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="25"/><circle cx="32" cy="32" r="10"/><circle cx="32" cy="32" r="3.5"/><path d="M32 11a21 21 0 0 1 18 10"/></svg>
@@ -151,14 +152,14 @@
         <p>The one-line command <a href="#hero">at the top</a> asks a few questions and does the rest. To do it yourself, use Docker Compose:</p>
         <ol>
           <li>Install Docker. On Linux, plug in the burner.</li>
-          <li>Run these commands. Skip the drive file if you have no burner, or on Windows or macOS, where you type <code>curl.exe</code> in PowerShell.</li>
+          <li>Run the commands for your system, one line at a time. For a burner on Linux, <a href="{{page:Getting-Started}}#other-ways-to-install">add the drive file</a> too.</li>
           <li>Open <code>http://localhost:8765</code>, or the machine's address from another computer.</li>
         </ol>
         <p>HoloBurn has no login until you set a password in Settings. These files open it to your whole network.</p>
         <p class="actions"><a class="button foil" href="{{page:Getting-Started}}">Get started</a></p>
       </div>
       <div>
-        <div class="code">{{compose}}</div>
+        {{compose}}
         <p class="alt">Only want a look? <a href="{{page:Getting-Started}}#try-it-first-without-a-burner">Try it with one <code>docker run</code> command</a>.</p>
       </div>
     </section>
