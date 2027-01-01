@@ -17,7 +17,7 @@ def test_rewritable_dvd_is_info_and_burns(media, blank):
     assert r["status"] == "info" and r["burn_allowed"] is True
     assert r["is_rewritable"] is True and r["recommended_engine"] == "growisofs"
     assert "dimmer, lower-contrast" in r["detail"]
-    assert ("blanking" in r["detail"]) is (not blank)
+    assert ("overwrite it" in r["detail"]) is (not blank)
 
 
 @pytest.mark.parametrize("blank", [True, False])
