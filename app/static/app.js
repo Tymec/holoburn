@@ -2196,6 +2196,7 @@ async function loadPresets() {
   const presets = data.presets || [];
   presetsById.clear();
   presets.forEach((p) => presetsById.set(p.id, p));
+  window.renameMixtapeIsoPresets?.();
   const activeBatch = data.active_batch || "";
   const defaultPreset = appSettings.default_preset || "dvd-5-120mm";
   // The active batch's calibrated preset wins over the global default on the job tabs.
@@ -3532,6 +3533,8 @@ function burnBlocker(it, dummy) {
   if (d.no_disc) return "No disc in the drive. Insert a blank disc, then press Re-check drive.";
   const gr = d.guardrail || {};
   if (!dummy && (gr.burn_allowed === false || (d.disc_id_status === "stamped" && !gr.is_rewritable))) return "The disc is not blank. Insert a blank disc, then press Re-check drive.";
+  const room = gr.is_cd ? (d.capacity_sectors || 450000) : d.is_blank ? d.free_sectors : 0; // sectors on the disc
+  if (room && outMedia(it) !== "cd" && it.size_bytes > room * 2048) return "This image is larger than the disc in the drive. Insert a larger disc.";
   if (cdCapacityLine(it, outMedia(it) === "cd")?.tooBig) return "This image is too large for the CD-R in the drive.";
   return "";
 }
@@ -4262,23 +4265,30 @@ $("#btn-batch-new")?.addEventListener("click", () => toggleBatchPanel("new"));
 $("#btn-batch-new-cancel")?.addEventListener("click", () => toggleBatchPanel(null));
 $("#batch-new-form")?.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const fd = new FormData();
-  fd.append("name", $("#batch-new-name").value);
-  fd.append("total", $("#batch-new-total").value);
-  fd.append("code", $("#batch-new-code").value);
-  fd.append("notes", $("#batch-new-notes").value);
-  fd.append("media", $("#batch-new-media")?.value || "dvd");
-  if ($("#batch-new-rewritable")?.value === "true") fd.append("rewritable", "true");
-  // A blank disc is in the drive and no batch has its media ID: this batch is its spindle, so it keeps the media ID.
-  const drv = window._lastDriveInfo;
-  if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
-  const r = await fetch("/api/batches", { method: "POST", body: fd });
-  if (!r.ok) return toastBatchError(r, "Could not create the batch"); // the form stays open
-  const made = await r.json().catch(() => ({}));
-  if (made.active_id) toast(`Batch created. Write ${made.active_id} on the spindle box.`);
-  toggleBatchPanel(null);
-  await loadBatch();
-  loadPresets();
+  const form = $("#batch-new-form");
+  if (form.busy) return; // a double click on Create Batch must make one batch
+  form.busy = true;
+  try {
+    const fd = new FormData();
+    fd.append("name", $("#batch-new-name").value);
+    fd.append("total", $("#batch-new-total").value);
+    fd.append("code", $("#batch-new-code").value);
+    fd.append("notes", $("#batch-new-notes").value);
+    fd.append("media", $("#batch-new-media")?.value || "dvd");
+    if ($("#batch-new-rewritable")?.value === "true") fd.append("rewritable", "true");
+    // A blank disc is in the drive and no batch has its media ID: this batch is its spindle, so it keeps the media ID.
+    const drv = window._lastDriveInfo;
+    if (drv && drv.is_blank && !drv.no_disc && drv.mid && drv.batch_match === null) fd.append("from_drive", "true");
+    const r = await fetch("/api/batches", { method: "POST", body: fd });
+    if (!r.ok) return toastBatchError(r, "Could not create the batch"); // the form stays open
+    const made = await r.json().catch(() => ({}));
+    if (made.active_id) toast(`Batch created. Write ${made.active_id} on the spindle box.`);
+    toggleBatchPanel(null);
+    await loadBatch();
+    loadPresets();
+  } finally {
+    form.busy = false;
+  }
 });
 
 $("#btn-batch-good")?.addEventListener("click", () => batchAction("add_good"));
@@ -15002,8 +15012,14 @@ function initLibrary() {
       if (!res.ok) throw new Error(data.detail || "Import failed");
       e.target.reset();
       setLibraryImportMode(mode);
-      setLibImportStatus(`Imported "${data.item.name}"`);
-      toast(`Added "${data.item.name}" to Asset Library`, "ok");
+      if (data.item.deduped) { // same file as an item that is there: nothing was added or renamed
+        const msg = `This file is already in the Asset Library as "${data.item.name}". Nothing was changed.`;
+        setLibImportStatus(msg);
+        toast(msg, "info");
+      } else {
+        setLibImportStatus(`Imported "${data.item.name}"`);
+        toast(`Added "${data.item.name}" to Asset Library`, "ok");
+      }
       await loadLibrary(data.item.id);
     } catch (err) {
       setLibImportStatus(failReason(err) || "Import error", { error: true });
@@ -17935,9 +17951,11 @@ function toggleOpticalTurntable() {
     }
     if (!fitted.failed) return { note: fitNote(asked, fitted, middle), conflict: "" };
     const { lo, hi } = fitted.space;
+    const from = Math.max(lo, RING_INNER_MM);
+    const free = hi - from < 0.05 ? "there is no room left." : `only ${from.toFixed(1)}–${hi.toFixed(1)} mm is free.`;
     return {
       note: "",
-      conflict: `Too little room is left for this picture: only ${Math.max(lo, RING_INNER_MM).toFixed(1)}–${hi.toFixed(1)} mm is free. ${mixtapeState.cd_player ? "Remove songs." : mixtapeState.bd_player ? "Use a shorter film or a smaller file, or put it in the other data ring." : "Remove Mixtape files, or put them in another data ring."}`,
+      conflict: `Too little room is left for this picture: ${free} ${mixtapeState.cd_player ? "Remove songs." : mixtapeState.bd_player ? "Use a shorter film or a smaller file, or put it in the other data ring." : "Remove Mixtape files, or put them in another data ring."}`,
     };
   }
 
@@ -19085,6 +19103,11 @@ function toggleOpticalTurntable() {
       syncMixtapeApply();
     }
   }
+
+  // The ISO picker names each disc preset. Fill it again when the presets arrive after the ISO list.
+  window.renameMixtapeIsoPresets = () => {
+    if (($("#mixtape-target-iso")?.options.length || 0) > 1) refreshMixtapeDropdowns();
+  };
 
   window.addMixtapeLibraryAsset = async function addMixtapeLibraryAsset(item) {
     const lid = typeof item === "string" ? item : item?.id;
