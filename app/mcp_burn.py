@@ -134,7 +134,11 @@ async def burn_preflight(srv: ModuleType, iso_id: str, disc: Optional[str] = Non
     warnings = [w for w in [srv.preset_mismatch(str(meta.get("preset") or "")), srv.reburn_warning(iso_id), srv.other_kind_note(srv._load_batch(), fmt)] if w]
     if iso_id not in (CD_CALIBRATION_ID, srv.CALIBRATION_RANDOM_BD) and (large := srv._output_large_file_warning(iso_path.parent)):
         warnings.append(large)
+    if old := srv.old_bdr_warning(meta, fmt):
+        warnings.append(old)
     problems: list[str] = []
+    if srv.simulation_notice():
+        problems.append(srv.SIMULATION_REMOVED)
     writer = srv._iso_busy_job(iso_path, burns=False)
     if writer is not None:
         problems.append(f"the ISO is being written by a {writer.status} {writer.kind} job ({writer.id}); it can be burned after that job finishes")

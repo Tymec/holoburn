@@ -211,8 +211,27 @@ async function rwBurnNeedsNoApproval() {
     return !d.no_disc && !!(d.guardrail || {}).is_rewritable;
   } catch (_) { return false; }
 }
+// 1.8.0 had a Simulation switch. Someone who had it on is told once, before a real burn, that it is gone.
+async function ensureSimulationAck() {
+  try {
+    const s = await (await fetch("/api/settings")).json();
+    if (!s.simulation_removed_notice) return true;
+    const ok = await confirmDialog({
+      title: "Simulation was removed",
+      alertHtml: "<strong>Burn now writes a real disc.</strong>",
+      details: "You had Simulation on in HoloBurn 1.8.0. HoloBurn 2.0 has no simulation: every burn writes the disc and cannot be undone.",
+      okText: "I understand",
+      danger: true,
+    });
+    if (!ok) return false;
+    const res = await send("/api/settings/simulation-ack", { method: "POST" }, "HoloBurn did not answer.");
+    if (!res.ok) { await showFailed(res, "Could not save your answer. Nothing was burned."); return false; }
+    return true;
+  } catch (_) { return true; } // the server still refuses the burn until this is confirmed
+}
 async function confirmBurn(dialog, fields) {
   const real = fields.dummy !== "true";
+  if (real && !(await ensureSimulationAck())) return null;
   if (real) await loadSiteAuth();
   let askPin = real && siteAuth.pin_set && siteAuth.pin_all_burns;
   let pinError = "";
@@ -3651,6 +3670,9 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
   const burnWarn = !dummy ? outState.items.find((x) => x.id === id)?.burn_warning : "";
   if (burnWarn) {
     guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Burned before</strong>${escapeHtml(burnWarn)}</div>`;
+  }
+  if (burnItemRow?.bdr_warning) {
+    guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Rebuild this image</strong>${escapeHtml(burnItemRow.bdr_warning)}</div>`;
   }
   if (burnItemRow?.large_file_warning) {
     guardrailWarn += `<div class="drive-guardrail is-warn" style="margin-top:8px"><strong>Large file</strong>${escapeHtml(burnItemRow.large_file_warning)}</div>`;
@@ -21286,6 +21308,7 @@ function _setSetupPanelOpen(key, open) {
     if (!shown || approveBtn.disabled || inFlight) return;
     const req = shown;
     inFlight = true;
+    if (!isEject(req) && !(await ensureSimulationAck())) { inFlight = false; return; }
     errEl.classList.add("hidden");
     setFieldError(pinEl, "br-error", false);
     tick();

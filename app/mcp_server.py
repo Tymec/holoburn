@@ -296,7 +296,7 @@ class Tool:
 
 
 LIB_FIELDS = ("id", "name", "kind", "tags", "builtin", "has_depth", "created_at", "source", "source_url", "author", "notes", "stereo_layout", "frame_count")
-ISO_FIELDS = ("id", "name", "kind", "preset", "preset_warning", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "parallax_axis", "key_text")
+ISO_FIELDS = ("id", "name", "kind", "preset", "preset_warning", "bdr_warning", "media_type", "iso_name", "size_bytes", "mtime", "library_item_id", "library_item_name", "has_project", "parallax_axis", "key_text")
 
 
 def _job_summary(job: dict[str, Any]) -> dict[str, Any]:

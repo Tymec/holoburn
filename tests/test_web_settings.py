@@ -127,6 +127,7 @@ def test_rewritable_disc_is_sent_only_when_picked():
     let siteAuth = {}; const loadSiteAuth = async () => {};
     const authCode = () => "";
     const rwBurnNeedsNoApproval = async () => false;
+    const ensureSimulationAck = async () => true;
     const slots = [{ id: "O-1·1", no: 1, preselected: true }, { id: "O-1·2", no: 2 }];
     const fetch = async (u) => u === "/api/batches"
       ? reply({ active_id: "O-1", batches: [{ id: "O-1", rewritable: true, discs: slots }] })
