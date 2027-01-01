@@ -482,11 +482,12 @@ _keep_secrets_private()
 
 @contextlib.asynccontextmanager
 async def _lifespan(_app: FastAPI):
+    _note_first_start()  # defined further down, as is the next one
     _clean_up_after_a_stop()  # defined further down; runs when the server starts
     yield
 
 
-app = FastAPI(title="HoloBurn", version="1.8.0", lifespan=_lifespan)
+app = FastAPI(title="HoloBurn", version="2.0.0", lifespan=_lifespan)
 app.include_router(render_worker.router)
 app.include_router(burn_helper.router)
 app.mount("/static", GzipStaticFiles(directory=str(APP_DIR / "static")), name="static")
@@ -1182,6 +1183,48 @@ def _default_settings() -> dict[str, Any]:
     return dict(DEFAULT_SETTINGS)
 
 
+def _note_first_start() -> None:
+    """Once per data folder (install.json marks it as done). A folder that 1.8.0 or earlier already used gets no Max ISO
+    storage limit: the limit is new, and the ISOs it holds could be over the default. Never stops the start."""
+    marker = DATA_DIR / "install.json"
+    if drive_backend.mock_mode() or marker.exists():
+        return
+    try:
+        if SETTINGS_FILE.exists():
+            saved = _json_object(SETTINGS_FILE.read_bytes())
+            if saved is None:
+                return  # damaged: look again at the next start
+        else:
+            saved = {}
+        used = SETTINGS_FILE.exists() or BATCH_FILE.exists() or BATCHES_FILE.exists() or any(
+            d.is_dir() and any(d.iterdir()) for d in (OUTPUTS_DIR, LIBRARY_DIR))
+        if used and "max_iso_storage_gb" not in saved:
+            _write_json_atomic(SETTINGS_FILE, {**saved, "max_iso_storage_gb": 0})
+        _write_json_atomic(marker, {"first_start": app.version})
+    except OSError as exc:
+        logging.getLogger("holoburn").warning("could not note the first start of the data folder: %s", exc)
+
+
+SIMULATION_REMOVED = ("Simulation was removed in HoloBurn 2.0. You had it on, but Burn now writes a real disc. "
+                      "Confirm this once in HoloBurn, on the ISOs & Burn tab, then burn again.")
+
+
+def simulation_notice() -> bool:
+    """True while a Simulation switch saved by 1.8.0 is still on: no real burn starts before the owner has acknowledged
+    that it is gone (POST /api/settings/simulation-ack). The mock drive keeps its test burn."""
+    return not drive_backend.mock_mode() and bool(_load_settings().get("burn_dummy"))
+
+
+BDR_LAYOUT = 2  # meta.json bdr_layout: the byte order of a Blu-ray picture; images without it were built wrong
+OLD_BDR_WARNING = ("This Blu-ray image was built with HoloBurn 1.8.0 or earlier, which put parts of the picture in the "
+                   "wrong places. Rebuild it before you burn it.")
+
+
+def old_bdr_warning(meta: dict[str, Any], media_type: str) -> str:
+    """A warning (not a block) for a Blu-ray picture built by 1.8.0 or earlier, else ""."""
+    return OLD_BDR_WARNING if media_type == "bdr" and meta.get("kind") and meta.get("bdr_layout") != BDR_LAYOUT else ""
+
+
 def _load_settings(to_change: bool = False) -> dict[str, Any]:
     base = _default_settings()
     base.update((k, v) for k, v in _read_state(SETTINGS_FILE, to_change).items() if v is not None)
@@ -1199,7 +1242,10 @@ def _merge_settings(cur: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]
         cur["burn_speed"] = max(1, min(16, int(data["burn_speed"])))
     if "cal_burn_speed" in data and data["cal_burn_speed"] is not None:
         cur["cal_burn_speed"] = max(1, min(16, int(data["cal_burn_speed"])))
-    for bkey in ("burn_dummy", "burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn"):
+    # Outside the mock drive only the acknowledgement turns off a Simulation switch left by 1.8.0.
+    if "burn_dummy" in data and data["burn_dummy"] is not None and drive_backend.mock_mode():
+        cur["burn_dummy"] = bool(data["burn_dummy"])
+    for bkey in ("burn_eject", "cal_quadratic", "default_no_test", "show_all_presets", "delete_iso_after_burn"):
         if bkey in data and data[bkey] is not None:
             cur[bkey] = bool(data[bkey])
     if data.get("iso_auto_clean") in ISO_AUTO_CLEAN_MODES:
@@ -3239,12 +3285,25 @@ async def bluray_carriers() -> dict[str, Any]:
 @app.get("/api/settings")
 async def get_settings() -> dict[str, Any]:
     out = render_worker.mask_settings(_load_settings())
+    out["simulation_removed_notice"] = simulation_notice()
     try:
         if _json_object(SETTINGS_FILE.read_bytes()) is None:
             out["damaged_copy"] = _damaged_copy(SETTINGS_FILE).name  # until the next save; the UI tells the owner
     except OSError:
         pass
     return out
+
+
+@app.post("/api/settings/simulation-ack")
+async def post_simulation_ack() -> dict[str, Any]:
+    """The owner has read that Simulation was removed and Burn writes a real disc. Only HoloBurn's page may say so."""
+    if current_actor.get() is not None:
+        raise HTTPException(status_code=403, detail="Only the owner can confirm this, in HoloBurn")
+    cur = _load_settings(to_change=True)
+    cur["burn_dummy"] = False
+    _write_json_atomic(SETTINGS_FILE, cur)
+    _auto_backup_data()
+    return {"ok": True}
 
 
 def _preset_lr_pair(preset: str) -> str:
@@ -4531,6 +4590,10 @@ def _restored_settings(saved: dict[str, Any]) -> dict[str, Any]:
         out.update(render_worker.clean_config(saved))
     except (ValueError, TypeError, OverflowError) as exc:
         raise backup_restore.BadBackup("settings.json in this backup is damaged.") from exc
+    if saved.get("burn_dummy"):
+        out["burn_dummy"] = True  # Simulation from 1.8.0: the owner still has to hear that it is gone
+    if "max_iso_storage_gb" not in saved:  # a backup from 1.8.0: an upgraded install keeps having no limit
+        out["max_iso_storage_gb"] = _load_settings()["max_iso_storage_gb"]
     return out
 
 
@@ -6447,6 +6510,8 @@ async def generate_hologram(
     out_meta["picture"] = _picture_record(_picture_beside_data(parallax.hologram_reach(**footprint), space, mix_spec), copies)
     if picture_fit:
         out_meta["picture_fit"] = picture_fit
+    if use_bdr:
+        out_meta["bdr_layout"] = BDR_LAYOUT
     (out_dir / "meta.json").write_text(
         json.dumps(out_meta, indent=2),
         encoding="utf-8",
@@ -6812,6 +6877,8 @@ async def generate_tilt(
     tilt_meta["picture"] = _picture_record(_picture_beside_data(reach, space, mix_spec))
     if picture_fit:
         tilt_meta["picture_fit"] = picture_fit
+    if use_bdr:
+        tilt_meta["bdr_layout"] = BDR_LAYOUT
     (out_dir / "meta.json").write_text(
         json.dumps(tilt_meta, indent=2),
         encoding="utf-8",
@@ -6925,7 +6992,8 @@ async def generate_diffraction_test(
     engine_preset, iso_sectors = (preset, None) if use_bdr else _engine_preset(preset)  # leaves the disc ID strip free
     cmd = [] if use_bdr else ["holostudio3d", command, "--out", str(out_iso), "--preset", engine_preset]
     (out_dir / "meta.json").write_text(
-        json.dumps({"kind": command, "name": slug, "preset": preset, "media_type": "bdr" if use_bdr else "dvd"}, indent=2),
+        json.dumps({"kind": command, "name": slug, "preset": preset, "media_type": "bdr" if use_bdr else "dvd",
+                    **({"bdr_layout": BDR_LAYOUT} if use_bdr else {})}, indent=2),
         encoding="utf-8",
     )
     py_task = None
@@ -7089,6 +7157,8 @@ async def generate_art2d(
             art_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
         except Exception:
             pass
+    if use_bdr:
+        art_meta["bdr_layout"] = BDR_LAYOUT
     (out_dir / "meta.json").write_text(
         json.dumps(art_meta, indent=2),
         encoding="utf-8",
@@ -7925,6 +7995,8 @@ async def generate_zoetrope(
             zoe_meta["library_item_name"] = _load_library_meta(library_item_id).get("name", "")
         except Exception:
             pass
+    if use_bdr:
+        zoe_meta["bdr_layout"] = BDR_LAYOUT
     (out_dir / "meta.json").write_text(
         json.dumps(zoe_meta, indent=2),
         encoding="utf-8",
@@ -8331,6 +8403,7 @@ async def list_outputs() -> dict[str, Any]:
                 "kind": meta.get("kind", "disc"),
                 "preset": meta.get("preset"),
                 "preset_warning": preset_mismatch(str(meta.get("preset") or "")) if iso else "",
+                "bdr_warning": old_bdr_warning(meta, detect_iso_media_format(iso, meta)) if iso else "",
                 "burn_warning": _reburn_text(burns_by_output.get(d.name, [])) if iso else "",
                 "large_file_warning": _output_large_file_warning(d) if iso else "",
                 "burned_before": [
@@ -8596,6 +8669,8 @@ async def burn_iso(
     if is_test_image and not dummy:
         raise HTTPException(status_code=400, detail="The test image is only for a test burn with the laser off.")
     if not dummy:
+        if simulation_notice():
+            raise HTTPException(status_code=409, detail=SIMULATION_REMOVED, headers={"X-HoloBurn-Burn": "simulation"})
         await app.state.site_auth.guard_real_burn(actor, burn_pin)
     iso_path = _resolve_iso(item_id)
     _refuse_if_iso_written(iso_path)  # checked again right before start_job, after the awaits below
@@ -8917,6 +8992,9 @@ async def burn_iso(
     other_kind = "" if dummy else other_kind_note(slot_batch, iso_format)
     if other_kind:
         job.emit(f"[warning] {other_kind}")
+    old_bdr = old_bdr_warning(out_meta, iso_format)
+    if old_bdr:
+        job.emit(f"[warning] {old_bdr}")
     if disc_slot is not None:
         how = {"detected": "This is", "chosen": "Burning onto", "default": "No disc ID on this disc, so it is taken as"}[disc_slot["how"]]
         job.emit(f"[disc] {how} {disc_slot_text(disc_slot)}.")

@@ -65,7 +65,7 @@ On a Linux PC, a small updater checks every 15 minutes. It makes the container a
 
 The updater follows the tag your container was started with:
 
-- `:1.8` gets fixes for version 1.8. For a newer version, switch the tag once.
+- `:2.0` gets fixes for version 2.0. For a newer version, switch the tag once.
 - `:latest` gets every release.
 - `:edge` gets every change on the `main` branch, before it is released. Use it if you build HoloBurn from `main` yourself. It is for x86-64 PCs only.
 

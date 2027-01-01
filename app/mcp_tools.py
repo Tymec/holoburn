@@ -102,6 +102,7 @@ PARITY: dict[str, str] = {
     "GET /api/settings": "lookup",
     "POST /api/settings": "update_settings",
     "POST /api/settings/lr-pair": "preset",
+    "POST /api/settings/simulation-ack": "excluded: owner only, in the web UI (the owner confirms that Burn writes a real disc)",
     "GET /api/batches": "lookup",
     "GET /api/batch": "lookup",
     "POST /api/batches": "batch",
