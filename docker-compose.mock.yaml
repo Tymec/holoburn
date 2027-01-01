@@ -7,7 +7,10 @@
 #   open http://localhost:8766
 services:
   holoburn-mock:
-    image: ${HOLOBURN_MOCK_IMAGE:-holodisc-test:latest}  # build the normal image first: docker build -t holodisc-test .
+    image: ${HOLOBURN_MOCK_IMAGE:-holoburn-mock:latest}
+    build:  # the app image plus the test tools; build the app first: docker build -t holodisc-test .
+      context: .
+      dockerfile: scripts/bugbash/Dockerfile
     container_name: holoburn-mock
     restart: "no"
     mem_limit: 1536m
