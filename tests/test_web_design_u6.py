@@ -208,9 +208,9 @@ def test_the_spindle_dialog_makes_an_existing_batch_the_main_action():
     run(func("setSpindlePrimary") + """
 const use = $("#btn-spindle-use"), create = $("#btn-spindle-create");
 setSpindlePrimary(true);
-check(use.type === "submit" && create.type === "button" && create.textContent === "Create New Batch", "existing first");
+check(use.type === "submit" && create.type === "button" && create.textContent === "Track as a new pack", "existing first");
 setSpindlePrimary(false);
-check(create.type === "submit" && use.type === "button" && create.textContent === "Create Batch", "create alone");
+check(create.type === "submit" && use.type === "button" && create.textContent === "Track this pack", "create alone");
 """)
     html = (STATIC / "index.html").read_text()
     assert html.index('id="spindle-existing"') < html.index('id="spindle-total"')

@@ -355,6 +355,13 @@ button.drive-pill:hover { background: var(--raised); color: var(--text); }
   .console-last { display: none; }
   .console-bar { gap: var(--s2); padding: 0 var(--s2); }
   .console-title { flex: 1 1 auto; margin-left: 0; }
+  /* Little room: the dot and percent say it runs, and the terminal icon says Console. */
+  .console-sb > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .console-bar[data-status="running"] #console-job-status,
+  .console-bar[data-status="done"] :is(#console-job-status, #console-pct) { display: none; }
+  .console-bar.is-plain .console-title { flex: none; }
+  .console-bar.is-plain .console-title strong { display: none; }
+  .console-bar.is-plain .console-last { display: block; }
 }
 .dot {
   width: 9px; height: 9px; border-radius: 50%;
@@ -1361,7 +1368,8 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
   font-family: var(--mono); color: var(--muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.console-bar #btn-cancel-job { height: 26px; flex: none; }
+.console-bar :is(#btn-cancel-job, #btn-job-burn) { height: 26px; flex: none; }
+.console-bar.is-plain .console-last { font-family: var(--font); color: var(--text); }
 .console-sb {
   display: inline-flex; align-items: center; gap: var(--s2); flex: none;
   height: 26px; padding: 0 8px;
@@ -1827,7 +1835,11 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .out-split .insp { grid-template-rows: minmax(0, 1fr) auto; }
 .out-foot.actions { grid-template-columns: minmax(0, 1fr); }
 .out-foot .hint { margin: 0; }
-#out-burn-why.is-warn, #out-burn-result.is-warn, .out-fit-warn { color: var(--warn); }
+#out-burn-why.is-warn, .out-fit-warn { color: var(--warn); }
+.burn-done { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); padding: 10px 12px; margin-bottom: var(--s3);
+  border: 1px solid color-mix(in srgb, var(--ok) 45%, var(--line)); border-radius: var(--r-lg); background: var(--ok-soft); }
+.burn-done .hint { margin: 2px 0 0; }
+.burn-done.is-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: var(--surface); }
 .burn-dialog-target { margin-top: var(--s3); }
 .modal .burn-dialog-target .out-target-thumb { width: 140px; height: 140px; object-fit: contain; }
 /* One column (phone, tablet): the list is long, so the Burn button stays at the bottom of the window. */
@@ -2362,6 +2374,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
 .lib-foot.actions { display: flex; flex-wrap: wrap; }
 .lib-foot .btn { flex: 1 1 auto; min-width: 0; }
 .lib-foot .lib-load-btn { flex: 1 1 60%; }
+.lib-foot .hint { flex: 1 1 100%; margin: 0; }
 #lib-import-status.is-err { color: var(--bad); }
 #lib-import-status .lib-spinner { display: inline-block; vertical-align: -2px; margin-right: var(--s2); }
 .lib-inspector-head { min-width: 0; }
@@ -3189,6 +3202,7 @@ label.lib-part-item,
   color: var(--soft);
   font-size: var(--fs-sm);
 }
+.userscript-banner.is-offer { background: none; border: 1px dashed var(--line2); }
 .userscript-banner.is-update { background: var(--warn-soft); }
 .userscript-banner.is-update .userscript-banner-icon { color: var(--warn); }
 .drive-raw-pre {

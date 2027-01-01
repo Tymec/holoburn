@@ -59,6 +59,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- **Easier for first-time users.** Mixtape shows the next step (and a Make a music CD button), a finished burn leaves a success card, progress is in plain words, a Go to burn button appears after a build, plain photos load into 2D Art, and the new-disc popup and Sketchfab banner are calmer.
 - An ISO that no job is building any more now says **Incomplete** on ISOs & Burn, not "Building…" for ever.
 - Renaming an ISO, project or preset, and naming a model profile, uses a HoloBurn dialog instead of the browser's prompt.
 - Phones: larger touch targets and no more overlapping lines in the disc log. Screen readers and keyboards: several fixes.

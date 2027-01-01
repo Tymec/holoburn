@@ -880,12 +880,30 @@ document.addEventListener("click", (e) => {
 });
 
 // The status bar shows the newest log line, so the panel can stay closed.
+// A progress line in plain words, with the time left when the line says or shows it. null: not a progress line.
+// The raw lines stay in the Console.
+function plainProgress(line) {
+  const left = (s) => (s < 60 ? "under 1 min left" : `${Math.ceil(s / 60)} min left`);
+  const build = /^block (\d+)\/(\d+),.*elapsed=([\d.]+)s/.exec(line);
+  if (build) {
+    const [done, total, spent] = build.slice(1).map(Number);
+    return "Building image" + (done > total * 0.02 && spent > 3 ? `, ${left(spent * (total - done) / done)}` : "");
+  }
+  const burn = /remaining (\d+):(\d\d)/.exec(line);
+  if (burn) return `Burning disc, ${left(burn[1] * 60 + Number(burn[2]))}`;
+  if (/^\s*\d+\/\d+ \(\s*[\d.]+%\) @|^Wrote \d+ of \d+ MB|MB written|UPDATE : Writing:/.test(line)) return "Burning disc";
+  if (/^(\$ |fast raw|dispersion |Running )/.test(line)) return "Preparing";
+  return null;
+}
+
 function setConsoleLastLine(line) {
   const el = $("#console-last");
   if (!el) return;
-  const shown = stripHelpMarkers(line);
-  el.textContent = shown;
-  el.title = shown;
+  const raw = stripHelpMarkers(line);
+  const plain = $("#console-job-status").textContent === "Running" ? plainProgress(raw) : null;
+  el.textContent = plain || raw;
+  el.title = plain || raw;
+  el.closest(".console-bar")?.classList.toggle("is-plain", !!plain);
 }
 
 function setConsoleProgress(pct, state = "running") {
@@ -1014,6 +1032,9 @@ function setConsoleStatus(status, title, queuePosition = null, say = true) {
   if (title) $("#console-job-title").textContent = title;
   const word = { running: "Running", done: "Done", failed: "Failed", cancelled: "Cancelled", lost: "Stopped: HoloBurn restarted" }[status];
   $("#console-job-status").textContent = status === "queued" ? queueLabel(queuePosition) : word || status || "";
+  const bar = $("#console-job-status").closest?.(".console-bar");
+  if (bar) bar.dataset.status = status || "";
+  if (status !== "running" && bar?.classList.contains("is-plain")) setConsoleLastLine(""); // "Burning disc" is over
   const dot = $("#job-dot");
   dot.className = "dot " + (status === "running" || status === "queued" ? "run" : status === "done" ? "ok" : status === "failed" ? "err" : "warn");
   $("#btn-cancel-job").classList.toggle("hidden", !(status === "running" || status === "queued"));
@@ -1069,22 +1090,35 @@ function announceJobEnd(status, job, title) {
   if (status === "failed") toast(`${title} failed. Open the console for the reason.`, "err");
   else if (status !== "done") return;
   else if (!String(job?.kind || "").startsWith("generate-")) toast(`${title} finished`, "ok");
-  else toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
+  else {
+    toast(`ISO ready: ${title}`, "ok", { label: "Open ISOs & Burn", run: () => showOutput(job.meta?.output_dir) });
+    // The toast goes away; this stays on every screen until the next job.
+    const go = $("#btn-job-burn");
+    if (go) {
+      go.onclick = () => { go.classList.add("hidden"); showOutput(job.meta?.output_dir); };
+      go.classList.remove("hidden");
+    }
+  }
 }
-// The end of a burn, kept in the Drive section: on a phone the console is closed.
+// The end of a burn, kept above the ISO list until dismissed or a new job: on a phone the console is closed.
 function showBurnResult(status, job, title) {
   const el = $("#out-burn-result");
   if (!el) return;
   const test = String(title).startsWith("[TEST BURN]");
   const name = String(title).match(/Burn (?:BD-R |CD )?\([^)]*\) (.+) @ /)?.[1] || String(title);
   const last = ($("#console-output")?.textContent || "").trim().split("\n").pop();
+  const disc = !test && !!job.meta?.output_id;
   const done = test ? `Test burn finished: ${name}. Nothing was written to the disc.`
-    : `Burn finished: ${name}.${job.meta?.output_id ? " Look at the disc under one small light, then log the result in Batches." : ""}`;
+    : disc ? `${name} is burned. To see the picture, hold the disc under a single lamp or in the sun and tilt it. Then log the result in Batches.`
+      : `Burn finished: ${name}.`;
   const failed = `${test ? "Test burn" : "Burn"} failed: ${name}. ${last} See the console; do not reuse the disc unless the log says nothing was written.`;
-  el.textContent = status === "done" ? done : status === "failed" ? failed : "";
-  el.classList.toggle("hidden", !el.textContent);
+  const text = status === "done" ? done : status === "failed" ? failed : "";
+  $("#out-burn-result-title").textContent = status === "failed" ? "Burn problem" : disc ? "Your disc is ready" : test ? "Test burn done" : "Burn done";
+  $("#out-burn-result-text").textContent = text;
+  el.classList.toggle("hidden", !text);
   el.classList.toggle("is-warn", status === "failed");
 }
+$("#btn-burn-result-dismiss")?.addEventListener("click", () => $("#out-burn-result").classList.add("hidden"));
 function showOutput(id) {
   if (id) outState.openId = id;
   switchTab("outputs");
@@ -1097,7 +1131,11 @@ let attachSeq = 0; // the newest attachJob call: an older one that is still wait
 async function attachJob(jobId, title = null, old = false) {
   const seq = ++attachSeq;
   const started = !old && jobId !== currentJobId; // not a reconnect to the job already shown
-  if (started) setConsoleCollapsed(false, false);
+  if (started) {
+    setConsoleCollapsed(false, false);
+    $("#out-burn-result")?.classList.add("hidden");
+    $("#btn-job-burn")?.classList.add("hidden");
+  }
   if (activeEventSource) { activeEventSource.close(); activeEventSource = null; }
   currentJobId = jobId;
   const out = $("#console-output");
@@ -1144,7 +1182,6 @@ async function attachJob(jobId, title = null, old = false) {
   }
 
   if (currentJobInfo?.id === jobId && currentJobInfo.uses_drive) { // show "Drive busy…" now, not when it ends
-    $("#out-burn-result")?.classList.add("hidden");
     loadDriveInfo();
   }
 
@@ -1327,24 +1364,30 @@ async function offerNewSpindle(d) {
   }
   $("#spindle-existing")?.classList.toggle("hidden", !unclaimed.length);
   setSpindlePrimary(unclaimed.length > 0);
-  $("#spindle-modal-text").textContent = `This blank is ${mid} (${type}), which no batch has yet. How many discs are in the pack?`;
+  $("#spindle-modal-text").textContent = `This blank ${type} is new to HoloBurn. You can skip this and burn it. To count the discs left in your pack and keep its settings, say how many discs are in it.`;
+  $("#spindle-modal-text").title = `Disc ID: ${mid}`;
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
   modal.classList.remove("hidden");
-  if (unclaimed.length) return pick?.focus();
-  $("#spindle-total").focus();
-  $("#spindle-total").select();
+  // Enter takes the bright button: the fitting batch, else Skip (tracking a pack is optional).
+  const useBtn = $("#btn-spindle-use");
+  (useBtn && !useBtn.classList.contains("hidden") ? useBtn : $("#btn-spindle-later")).focus();
 }
-// With a batch this disc could belong to, "Use this batch" is the main and Enter action, and creating a second one is not.
+// With a batch this disc could belong to, "Use this batch" is the form's submit, and creating a second one is not.
 function setSpindlePrimary(useExisting) {
   const use = $("#btn-spindle-use"), create = $("#btn-spindle-create");
   if (!use || !create) return;
   use.classList.toggle("hidden", !useExisting);
   use.type = useExisting ? "submit" : "button";
   create.type = useExisting ? "button" : "submit";
-  create.textContent = useExisting ? "Create New Batch" : "Create Batch";
-  create.classList.toggle("accent", !useExisting);
-  create.classList.toggle("secondary", useExisting);
+  create.textContent = useExisting ? "Track as a new pack" : "Track this pack";
+  create.classList.toggle("secondary", true);
+  // One bright button: "Use this batch" when a batch fits, otherwise Skip.
+  use.classList.toggle("accent", useExisting);
+  use.classList.toggle("secondary", !useExisting);
+  const later = $("#btn-spindle-later");
+  later?.classList.toggle("accent", !useExisting);
+  later?.classList.toggle("secondary", useExisting);
 }
 function closeSpindleDialog(dismiss) {
   if (dismiss && spindleOffer) sessionStorage.setItem(SPINDLE_DISMISSED_KEY, spindleOffer.mid);
@@ -13837,11 +13880,14 @@ async function selectLibraryItem(itemId, { openCropBox = false } = {}) {
     } else if (item.kind === "video") {
       loadBtnSpan.textContent = "Load in Zoetrope";
     } else {
-      loadBtnSpan.textContent = "Load in Tilt";
+      loadBtnSpan.textContent = item.kind === "image" ? "Load in 2D Art" : "Load in Tilt";
     }
   }
-  $("#btn-lib-load-tilt")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
-  $("#btn-lib-load-2d")?.classList.toggle("hidden", item.kind !== "image");
+  // A plain photo goes on a disc with 2D Art (the main button); Tilt is the second choice.
+  const plain = item.kind === "image" && !item.has_depth;
+  $("#btn-lib-load-tilt")?.classList.toggle("hidden", item.kind !== "image");
+  $("#btn-lib-load-2d")?.classList.toggle("hidden", !(item.kind === "image" && item.has_depth));
+  $("#lib-load-hint")?.classList.toggle("hidden", !plain);
 
   updateLibMetaDirtyState();
   renderLibModelOptions(item, null);
@@ -14577,7 +14623,7 @@ function loadLibraryItemIntoStudio(item, profile = null) {
   } else if (item.kind === "video") {
     bindLibraryAssetToTab("zoetrope", item, { profile, switchToTab: true });
   } else {
-    const targetTab = profile?.target_tab === "art2d" ? "art2d" : "tilt";
+    const targetTab = profile?.target_tab === "art2d" || (item.kind === "image" && profile?.target_tab !== "tilt") ? "art2d" : "tilt";
     bindLibraryAssetToTab(targetTab, item, { profile, switchToTab: true });
   }
 }
@@ -15558,6 +15604,8 @@ initLibrary();
       }
     }
 
+    // A bell says "problem": the optional offer gets a plainer icon.
+    banner?.querySelector(".userscript-banner-icon use")?.setAttribute("href", outdated ? "#i-bell" : "#i-sparkle");
     if (banner) {
       if (outdated) {
         let skipped = false;
@@ -15578,8 +15626,8 @@ initLibrary();
         try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
         banner.classList.remove("is-update");
         banner.classList.add("is-offer"); // the install offer shows on Asset Library only (style.css)
-        if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
-        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloBurn</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
+        if (bannerTitle) bannerTitle.textContent = "Optional tip: import models from Sketchfab";
+        if (bannerSub) bannerSub.innerHTML = `Only if you use Sketchfab 3D models: a small add-on script puts an <em>Import to HoloBurn</em> button on their pages. Your browser needs Tampermonkey or Violentmonkey for it.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
         if (bannerNeverBtn) bannerNeverBtn.textContent = "Never Show Again";
         banner.classList.toggle("hidden", never || dismissed);
@@ -18714,13 +18762,19 @@ function toggleOpticalTurntable() {
 
     const next = $("#mixtape-next-step");
     if (next) {
-      next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "These songs go on the next CD you generate in 2D Art or Zoetrope."
+      const songs = mixtapeState.files.length > 0 && mixtapeState.files.every((f) => !f.path && /\.(mp3|wav|flac|m4a|aac|ogg|opus|wma|aiff?)$/i.test(f.name));
+      const musicCd = songs && !mixtapeState.cd_player && !mixtapeState.bd_player && !mixtapeState.hidden && !(mixtapeIsCd() && mixtapeState.cd_problem);
+      next.textContent = mixtapeState.cd_player && mixtapeState.enabled ? "Generate a CD in 2D Art or Zoetrope. These songs go on it as music tracks, so CD players can play it (not tried in a real CD player yet). Burn it on a blank CD-R."
         : mixtapeState.cd_player ? "Not on any disc yet. Turn on Add these files to new discs, then Generate a CD in 2D Art or Zoetrope."
+        : musicCd ? "Want a disc that plays in a CD player? Press Make a music CD: your songs become CD tracks, with the picture around them (not tried in a real CD player yet). It needs a blank CD-R. Other disc types hold the songs as files."
         : mixtapeState.bd_player && mixtapeState.enabled ? "This film goes on the next disc you generate."
         : mixtapeState.bd_player ? "Not on any disc yet. Turn on Add these files to new discs, then generate a disc. Or add the film to a finished ISO under Add to an Existing ISO."
-        : mixtapeState.enabled ? "These files go on the next disc you generate."
+        : mixtapeState.enabled ? "These files go on the next disc you generate (3D Hologram, Tilt, 2D Art or Zoetrope)."
         : "Not on any disc yet. Turn on Add these files to new discs, then Generate on a disc tab (3D Hologram, Tilt, 2D Art or Zoetrope). Or add them to a finished ISO under Add to an Existing ISO.";
-      next.classList.toggle("hidden", !mixtapeState.files.length);
+      $("#mixtape-next").classList.toggle("hidden", !mixtapeState.files.length);
+      $("#mixtape-next-cd").classList.toggle("hidden", !musicCd);
+      $("#mixtape-next-2d").classList.toggle("accent", !musicCd);
+      $("#mixtape-next-2d").classList.toggle("secondary", musicCd);
     }
 
     syncMixtapeKindText();
@@ -19222,6 +19276,20 @@ function toggleOpticalTurntable() {
 
   $("#mixtape-preset-select")?.addEventListener("change", (e) => {
     loadMixtapeStaging(e.target.value);
+  });
+
+  $("#mixtape-next-2d")?.addEventListener("click", () => switchTab("art2d"));
+  // A CD preset in 2D Art is what makes songs into CD tracks (the player is picked with it, or turned on here).
+  $("#mixtape-next-cd")?.addEventListener("click", async () => {
+    const cd = presetsById.has("cd-80") ? "cd-80" : [...presetsById.values()].find((p) => p.media_type === "cd")?.id;
+    if (!cd) return toast("No CD preset is available.", "warn");
+    if (!mixtapeState.enabled) await saveMixtapeConfig({ enabled: true });
+    if (!mixtapeState.player_auto) await saveMixtapeConfig({ cd_player: true });
+    switchTab("art2d");
+    const form = $("#form-art2d");
+    const sel = form.querySelector('[name="preset"]');
+    sel.dataset.userChanged = "1";
+    setFormPreset(form, cd);
   });
 
   // The rings are those of the form in use: follow its preset when it changes and when its tab is opened.
