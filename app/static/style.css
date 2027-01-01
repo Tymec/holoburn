@@ -1381,7 +1381,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 }
 /* A confirmation is asked from inside other dialogs (Shader Library), and the sign-in covers everything. */
 #confirm-modal { z-index: 55; }
-#confirm-text { width: 100%; }
+#confirm-modal #confirm-text { width: 100%; max-width: none; }
 #login-modal { z-index: 58; }
 .modal img { max-width: 95vw; max-height: 92vh; border-radius: var(--r-md); border: 1px solid var(--border); }
 #btn-img-close { position: absolute; top: var(--s3); right: var(--s3); cursor: pointer; }
