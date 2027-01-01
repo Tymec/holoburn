@@ -15600,6 +15600,8 @@ initLibrary();
       }
     }
 
+    // A bell says "problem": the optional offer gets a plainer icon.
+    banner?.querySelector(".userscript-banner-icon use")?.setAttribute("href", outdated ? "#i-bell" : "#i-sparkle");
     if (banner) {
       if (outdated) {
         let skipped = false;
@@ -15620,8 +15622,8 @@ initLibrary();
         try { dismissed = sessionStorage.getItem(DISMISS_KEY) === "1"; } catch (_) {}
         banner.classList.remove("is-update");
         banner.classList.add("is-offer"); // the install offer shows on Asset Library only (style.css)
-        if (bannerTitle) bannerTitle.textContent = "Sketchfab Userscript not detected";
-        if (bannerSub) bannerSub.innerHTML = `Adds a 1-click <em>Import to HoloBurn</em> button on Sketchfab 3D model pages to send models &amp; textures straight to your library. You can install it anytime in <strong>Settings</strong> or <strong>Asset Library</strong>.`;
+        if (bannerTitle) bannerTitle.textContent = "Optional tip: import models from Sketchfab";
+        if (bannerSub) bannerSub.innerHTML = `Only if you use Sketchfab 3D models: a small add-on script puts an <em>Import to HoloBurn</em> button on their pages. Your browser needs Tampermonkey or Violentmonkey for it.`;
         if (bannerInstallBtn) bannerInstallBtn.innerHTML = `<svg class="ico ico-sm"><use href="#i-download"/></svg> Install Userscript`;
         if (bannerNeverBtn) bannerNeverBtn.textContent = "Never Show Again";
         banner.classList.toggle("hidden", never || dismissed);

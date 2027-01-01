@@ -3202,6 +3202,7 @@ label.lib-part-item,
   color: var(--soft);
   font-size: var(--fs-sm);
 }
+.userscript-banner.is-offer { background: none; border: 1px dashed var(--line2); }
 .userscript-banner.is-update { background: var(--warn-soft); }
 .userscript-banner.is-update .userscript-banner-icon { color: var(--warn); }
 .drive-raw-pre {
