@@ -23,6 +23,7 @@ os.environ.get("HOLOBURN_DATA_DIR") or os.environ.setdefault("HOLOBURN_DATA_DIR"
 import server  # noqa: E402
 from assistants import Actor, current_actor  # noqa: E402
 from mock_drive import api, scenario, seed  # noqa: E402
+from mock_drive.data_dir import IMAGE_DIRS, data_entries  # noqa: E402
 from mock_drive.backend import MockBackend  # noqa: E402
 from mock_drive.state import MockState, default_state  # noqa: E402
 
@@ -508,19 +509,16 @@ def test_wizard_scenario_starts_on_a_drive_never_set_up(tmp_path, name):
 
 
 def test_a_new_docker_volume_with_only_empty_folders_is_a_mock_folder(tmp_path):
-    from app.drive_backend import data_entries, startup_checks
-
-    (tmp_path / "Documents" / "HoloStudio3D" / "Presets").mkdir(parents=True)
-    (tmp_path / "outputs").mkdir()
-    (tmp_path / ".local" / "share" / "DiscImageStudio").mkdir(parents=True)
+    for d in IMAGE_DIRS:
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
     assert data_entries(tmp_path) == []
-    assert startup_checks(tmp_path, env={"HOLOBURN_MOCK": "1"}, dev_dir=str(tmp_path / "nodev")) is True
+    assert drive_backend.startup_checks(tmp_path, env={"HOLOBURN_MOCK": "1"}, dev_dir=str(tmp_path / "nodev")) is True
     assert (tmp_path / ".holoburn-mock").exists()
 
 
 def test_a_file_in_a_subfolder_still_counts_as_real_data(tmp_path):
-    from app.drive_backend import data_entries
-
-    (tmp_path / "outputs" / "x").mkdir(parents=True)
+    for d in IMAGE_DIRS:
+        (tmp_path / d).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "outputs" / "x").mkdir()
     (tmp_path / "outputs" / "x" / "meta.json").write_text("{}", encoding="utf-8")
     assert data_entries(tmp_path) == ["outputs"]
