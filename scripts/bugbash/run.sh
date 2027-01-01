@@ -2,10 +2,11 @@
 # Start (or stop) one mock HoloBurn for one bug-bash tester. It never gets a drive and never burns.
 #   scripts/bugbash/run.sh <n> [scenario]   container holoburn-mock-<n>, port 8766+n, volume data-mock-<n>
 #   scripts/bugbash/run.sh <n> --stop       remove the container and its volume
-# The image is ${HOLOBURN_MOCK_IMAGE:-holodisc-test:latest}; build it first: docker build -t holodisc-test .
+# Build the app image first (docker build -t holodisc-test .); this adds the test tools to it as holoburn-mock.
+# HOLOBURN_MOCK_IMAGE=<image> uses that image as it is.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-usage() { sed -n '2,5p' "$0" | cut -c3-; echo "Scenarios: $(cd app/mock_drive/scenarios && ls -- *.json | sed 's/\.json$//' | tr '\n' ' ')"; }
+usage() { sed -n '2,6p' "$0" | cut -c3-; echo "Scenarios: $(cd app/mock_drive/scenarios && ls -- *.json | sed 's/\.json$//' | tr '\n' ' ')"; }
 
 n="${1:-}"
 scenario="${2:-mid-project}"
@@ -24,11 +25,17 @@ if ! [[ "$scenario" =~ ^[a-z0-9-]+$ ]] || [ ! -f "app/mock_drive/scenarios/$scen
   echo "No scenario '$scenario'." >&2; usage >&2; exit 2
 fi
 
+image="${HOLOBURN_MOCK_IMAGE:-}"
+if [ -z "$image" ]; then
+  image=holoburn-mock:latest
+  docker build -q -t "$image" -f scripts/bugbash/Dockerfile . >/dev/null
+fi
+
 docker rm -f "$name" >/dev/null 2>&1 || true
 # Same limits as docker-compose.mock.yaml. No --device, no --cap-add, no --privileged, only this machine can reach it.
 docker run -d --name "$name" --memory 1536m --memory-swap 1536m --cpus 1.5 --pids-limit 512 \
   -p "127.0.0.1:$port:8765" -v "$volume:/data" -e TZ=UTC -e HOLOBURN_MOCK=1 \
-  "${HOLOBURN_MOCK_IMAGE:-holodisc-test:latest}" >/dev/null
+  "$image" >/dev/null
 url="http://127.0.0.1:$port"
 for _ in $(seq 60); do
   curl -fsS "$url/api/mode" >/dev/null 2>&1 && break
