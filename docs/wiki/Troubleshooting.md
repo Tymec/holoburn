@@ -4,7 +4,7 @@ Start with the question that matches what you see.
 
 - No picture at all: [I can't see anything on the disc](#i-cant-see-anything-on-the-disc)
 - A bad picture: [dim](#the-picture-is-dim), [blurry or bent](#the-picture-is-blurry-or-bent), [doubled](#the-picture-is-doubled), [inside out](#the-depth-is-inside-out) or [flat](#the-picture-looks-flat)
-- Machine trouble: [drive](#the-drive-isnt-found), [calibration](#calibration-fails), [burning](#the-burn-is-refused-or-fails) or [building](#the-build-stops-or-runs-out-of-memory)
+- Machine trouble: [Windows](#windows-problems), [drive](#the-drive-isnt-found), [calibration](#calibration-fails), [burning](#the-burn-is-refused-or-fails) or [building](#the-build-stops-or-runs-out-of-memory)
 
 ## I can't see anything on the disc
 
@@ -65,6 +65,14 @@ The bottom of the left menu shows `No drive` when the container can't see the dr
 - Compare the output with `devices:` in `docker-compose.yaml`, or in `docker-compose.override.yaml` if the install script made the setup. Every device listed there must exist, or the container won't start. The `/dev/sg*` number can change after a reboot or when you plug in another device.
 - After connecting a USB drive, recreate the container: `docker compose up -d --force-recreate`.
 - Use a direct USB port or a powered hub. Some drives need more power than one port gives.
+
+## Windows problems
+
+- **`Cannot connect to the Docker daemon` or `error during connect`:** Docker Desktop is not running. Open it, wait until it says it is running, and try again.
+- **Docker Desktop won't start:** in Task Manager, **Performance > CPU**, check for **Virtualization: Enabled**. If it is off, turn it on in the BIOS.
+- **`curl -o` fails in PowerShell:** type `curl.exe`.
+- **`port is already allocated`:** stop the trial container (Ctrl+C in its window), then run the install line again.
+- **No drive in the left menu:** that is expected. Docker on Windows can't reach the drive, so [burn the ISO with another program](Burning-and-Viewing.md#burn-on-another-computer).
 
 ## The drive stops answering
 

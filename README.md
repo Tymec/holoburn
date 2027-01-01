@@ -33,13 +33,13 @@
 
 Give HoloBurn a 3D model, a photo or a short animation and burn the disc it makes. Hold the disc under one small light and the picture appears on its surface. 3D holograms change as you move your head, with no glasses.
 
-You run it in Docker on your own machine and use it from a browser. Burning from HoloBurn needs Linux.
+You run it in Docker on your own machine and use it from a browser. HoloBurn burns discs itself on Linux. On Windows and macOS you burn the disc image with another program, or with the optional [burn helper](https://github.com/Tymec/holoburn/wiki/Burn-Helper), which is new and not tried on a real drive yet.
 
 For sharp discs you calibrate once per spindle (each new stack or box of blanks). Setup costs one blank disc per spindle, not one per burn. On Windows and macOS you skip this and use a built-in preset.
 
 ## Install
 
-**You need Docker first**, installed and running: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows and macOS, [Docker Engine with Compose](https://docs.docker.com/engine/install/) on Linux.
+**You need Docker first** (a program that runs HoloBurn in its own box on your computer), installed and running: [Docker Desktop](https://www.docker.com/products/docker-desktop/) on Windows and macOS, [Docker Engine with Compose](https://docs.docker.com/engine/install/) on Linux.
 
 Linux and macOS:
 
@@ -47,7 +47,7 @@ Linux and macOS:
 curl -fsSL https://holoburn.com/install.sh | sh
 ```
 
-Windows (PowerShell):
+Windows (PowerShell: press Start, type `PowerShell`, press Enter):
 
 ```powershell
 irm https://holoburn.com/install.ps1 | iex
@@ -157,7 +157,7 @@ A burner writes tiny marks along a spiral track. HoloBurn works out what data to
 
 ## What you need
 
-- **Docker**, on x86-64 or ARM64. To burn from HoloBurn you need a Linux machine. On Windows and macOS you can [design there and burn with another program](#design-on-windows-or-macos). Each DVD image takes 4.7 GB of disk space (a CD image about 0.7 GB).
+- **Docker**, on x86-64 or ARM64. HoloBurn burns discs itself on Linux. On [Windows and macOS](#design-on-windows-or-macos) you burn with another program, or with the optional burn helper. Each DVD image takes 4.7 GB of disk space (a CD image about 0.7 GB).
 - **A disc burner.** The Pioneer BDR-UD03 is fully confirmed, two LG drives are reported working, and the Samsung SE-208DB does not work. [See the list](https://github.com/Tymec/holoburn/wiki/Supported-Drives); others may well work.
 - **Blank discs.** Start with [Verbatim AZO DVD-R](https://github.com/Tymec/holoburn/wiki/Discs). BD-R is supported too. CD-R and CD-RW are supported for 2D pictures (2D art, zoetropes and Mixtape). 3D holograms and tilt discs need a DVD or Blu-ray, because the 1.6 µm track of a CD is too coarse for them.
 - **One small bare light**, such as a phone flashlight, and a dark room.
@@ -177,7 +177,7 @@ Stuck? See [Troubleshooting](https://github.com/Tymec/holoburn/wiki/Troubleshoot
 
 ### Design on Windows or macOS
 
-The container can't reach a disc drive on Windows or macOS, so build the disc image there and burn it with another program. That also means calibration and the **Burn** button in HoloBurn don't work there. On Windows, pick the built-in preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R (or **Standard 12 cm single-layer DVD** for other discs), skip **Calibrate**, open the **ISOs & Burn** tab, press **Download**, and [burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) yourself. The ISO is about 4.7 GB for a DVD (about 0.7 GB for a CD). Docker Desktop on Windows needs WSL2 and virtualization turned on in the BIOS. It must be running before you start HoloBurn, also after a restart of your PC.
+The container can't reach a disc drive on Windows or macOS, so you burn the disc image with another program, or with the optional [burn helper](https://github.com/Tymec/holoburn/wiki/Burn-Helper), which is new and not tried on a real drive yet. Calibration needs Linux. On Windows, pick the built-in preset **Verbatim DVD-R AZO (43533) (measured)** for Verbatim AZO DVD-R (or **Standard 12 cm single-layer DVD** for other discs), skip **Calibrate**, open the **ISOs & Burn** tab, press **Download**, and [burn the image](https://github.com/Tymec/holoburn/wiki/Burning-and-Viewing#burn-on-another-computer) yourself. The ISO is about 4.7 GB for a DVD (about 0.7 GB for a CD). Docker Desktop on Windows needs WSL2 and virtualization: in Task Manager, **Performance > CPU** should say **Virtualization: Enabled** (if not, turn it on in the BIOS). It must be running before you start HoloBurn, also after a restart of your PC.
 
 ## Know which disc is which
 
