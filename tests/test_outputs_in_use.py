@@ -139,5 +139,6 @@ def test_the_list_says_unfinished_instead_of_building():
       const cut = show({{ unfinished: true, unfinished_bytes: 77 }});
       check(cut.includes(">Unfinished<") && cut.includes("77 B") && !cut.includes("Building…"), "a cut-off build is unfinished");
       check(cut.includes("not complete"), "the open card says why");
-      check(show({{ unfinished: false }}).includes("Building…"), "a running build");
+      check(show({{ unfinished: false, building: true }}).includes("Building…"), "a running build");
+      check(show({{ unfinished: false, building: false }}).includes(">Incomplete<"), "no job owns it");
     """)

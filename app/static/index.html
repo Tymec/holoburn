@@ -215,7 +215,7 @@
           </div>
           <p class="hint">Presets you save in Spindle Calibration appear here. Built-in presets cannot be changed.</p>
           <div class="hint preset-problems" id="preset-problems" hidden></div>
-          <div class="act-table-wrap preset-table-wrap">
+          <div class="act-table-wrap preset-table-wrap" tabindex="0">
             <table class="act-table preset-table">
               <thead><tr><th>Media</th><th>Name and ID</th><th>Source</th><th aria-label="Actions"></th></tr></thead>
               <tbody id="preset-list"></tbody>
@@ -1040,7 +1040,7 @@
                     <div class="lib-slot-actions">
                       <button type="button" class="btn secondary small" id="btn-holo-shader-edit" title="Edit this shader in the Shader Library">Edit</button>
                       <button type="button" class="btn secondary small" id="btn-holo-shader-new" title="Create a new shader in the Shader Library">New</button>
-                      <button type="button" class="btn secondary small picker-slot-btn" aria-label="Render shader">Pick</button>
+                      <button type="button" class="btn secondary small picker-slot-btn" aria-label="Pick: Render shader">Pick</button>
                     </div>
                   </div>
                   <select name="shader_mode" id="holo-shader-mode" class="picker-native" tabindex="-1" aria-hidden="true">
@@ -2219,7 +2219,7 @@
               </div>
             </div>
 
-            <div class="mixtape-dropzone" id="mixtape-dropzone" tabindex="0" role="button" aria-label="Drop files here or click to browse">
+            <div class="mixtape-dropzone" id="mixtape-dropzone" tabindex="0" role="button">
               <input type="file" id="mixtape-file-input" multiple class="hidden" />
               <svg class="ico"><use href="#i-upload"/></svg>
               <div>
@@ -2534,7 +2534,7 @@
 
           <!-- Right inspector: radial allocation preview, filesystem tree; splice onto an existing ISO pinned in the foot -->
           <aside class="insp mix-insp" id="mixtape-preview-card" aria-label="Disc allocation">
-            <div class="insp-body">
+            <div class="insp-body" tabindex="0">
               <section class="isec mix-sec-preview">
                 <header class="isec-head">
                   <h3 class="isec-title">Disc Layout</h3>
@@ -2549,7 +2549,7 @@
                     <span id="mixtape-cap-data-label">Data: 0 B (0%)</span>
                     <span id="mixtape-cap-holo-label">Hologram: 4.38 GiB (100%)</span>
                   </div>
-                  <div class="mixtape-cap-bar" id="mixtape-cap-bar" aria-label="Disc capacity allocation">
+                  <div class="mixtape-cap-bar" id="mixtape-cap-bar" role="img" aria-label="Disc capacity allocation">
                     <div class="mixtape-cap-seg is-data" id="mixtape-cap-data-seg" style="width:0%"></div>
                     <div class="mixtape-cap-seg is-holo" id="mixtape-cap-holo-seg" style="width:100%"></div>
                   </div>
@@ -2608,7 +2608,7 @@
                   <span class="lib-slot-meta"></span>
                 </div>
                 <div class="lib-slot-actions">
-                  <button type="button" class="btn secondary small picker-slot-btn" aria-label="Existing ISO">Pick</button>
+                  <button type="button" class="btn secondary small picker-slot-btn" aria-label="Pick: Existing ISO">Pick</button>
                 </div>
               </div>
               <select id="mixtape-target-iso" class="picker-native" tabindex="-1" aria-hidden="true">
@@ -2998,7 +2998,7 @@
                           <span class="lib-slot-meta"></span>
                         </div>
                         <div class="lib-slot-actions">
-                          <button type="button" class="btn secondary small picker-slot-btn" aria-label="Model shader preset">Pick</button>
+                          <button type="button" class="btn secondary small picker-slot-btn" aria-label="Pick: Model shader preset">Pick</button>
                         </div>
                       </div>
                     <select id="lib-shader-select" class="picker-native" tabindex="-1" aria-hidden="true">
