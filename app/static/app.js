@@ -1369,7 +1369,9 @@ async function offerNewSpindle(d) {
   $("#spindle-total").value = SPINDLE_DEFAULT_COUNT[type];
   $("#spindle-name").value = `${type} ${mid}`.slice(0, 80);
   modal.classList.remove("hidden");
-  $("#btn-spindle-later").focus(); // Enter skips: tracking a pack is optional
+  // Enter takes the bright button: the fitting batch, else Skip (tracking a pack is optional).
+  const useBtn = $("#btn-spindle-use");
+  (useBtn && !useBtn.classList.contains("hidden") ? useBtn : $("#btn-spindle-later")).focus();
 }
 // With a batch this disc could belong to, "Use this batch" is the form's submit, and creating a second one is not.
 function setSpindlePrimary(useExisting) {
@@ -1379,7 +1381,13 @@ function setSpindlePrimary(useExisting) {
   use.type = useExisting ? "submit" : "button";
   create.type = useExisting ? "button" : "submit";
   create.textContent = useExisting ? "Track as a new pack" : "Track this pack";
-  create.classList.toggle("secondary", useExisting);
+  create.classList.toggle("secondary", true);
+  // One bright button: "Use this batch" when a batch fits, otherwise Skip.
+  use.classList.toggle("accent", useExisting);
+  use.classList.toggle("secondary", !useExisting);
+  const later = $("#btn-spindle-later");
+  later?.classList.toggle("accent", !useExisting);
+  later?.classList.toggle("secondary", useExisting);
 }
 function closeSpindleDialog(dismiss) {
   if (dismiss && spindleOffer) sessionStorage.setItem(SPINDLE_DISMISSED_KEY, spindleOffer.mid);
