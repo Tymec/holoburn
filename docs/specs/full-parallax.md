@@ -7,6 +7,9 @@ gives the same bytes as Python. Nothing is burned or wired into the app. The sim
 `scripts/sim_full_parallax.py`, the whole-disc check is `scripts/sim_gate_disc.py`, the tests are
 `tests/test_full_parallax.py`, `tests/test_full_parallax_layout.py` and `tests/test_sim_full_parallax.py`.
 
+Added 2027-01-01: the gate disc as a Blu-ray image (`app/full_parallax_bd.py`, checked by
+`scripts/sim_gate_disc_bd.py` and `tests/test_full_parallax_bd.py`). See "The gate disc on BD-RE". Not burned yet.
+
 ## For the owner: the short version
 
 **What it is.** Today a hologram changes when your head moves left and right. Full parallax also changes
@@ -401,8 +404,8 @@ word-level check and the atlas all use it. The gate disc's layout and zones are 
 
 ### The same disc on BD-RE
 
-One BD-RE (25 GB) can be erased and used again. Same radii and lamp, bytes 9E / 22, its own fresh calibration. The
-layout command must place bytes through the real BD interleave (`app/bluray.py` has it).
+One BD-RE (25 GB) can be erased and used again. Same radii and lamp, bytes 9E / 22, its own fresh calibration. How the
+image is made is in "The gate disc on BD-RE" below.
 
 | BD-RE can settle | BD-RE cannot settle |
 |---|---|
@@ -415,6 +418,62 @@ So a **clear BD-RE is a strong go** for one BD-R. A **dim BD-RE means nothing** 
 shape. A dark ±20° patch next to a visible bottom patch is a real warning.
 
 A full-size rewritable disc must be formatted without spare areas, or the picture does not fit.
+
+### The gate disc on BD-RE
+
+    python app/full_parallax_bd.py --preset my-stock.json --out gate-bd.iso
+
+writes the whole image (25,025,314,816 bytes, 12,219,392 sectors) and `gate-bd.txt`, the note for the viewer. It is
+a command only: no app page, REST or MCP. `--preset` takes a measured flat preset file or a built-in BD preset id. A
+preset that is missing, wrong or not for the whole layer stops the command. The app's own loader would quietly use
+the standard disc instead.
+
+- **Place of every byte.** File byte, then frame and column through the real LDC interleave, then the place inside
+  the frame (sync, BIS bytes and DC control bits counted), then the preset's spiral. `Atlas.contrast` says light or
+  dark for that place, and the drive's scrambler is undone in advance.
+- **What no image can choose:** the 64 parity frames at the end of each cluster (9.2 mm of every 71.7 mm of track),
+  BIS bytes, sync and EDC. The image chooses 85 % of the bytes, about as many as on DVD.
+- **Where the gaps line up.** At 34.2, 45.6 and 57.0 mm one turn is a whole number of clusters, so the gaps of
+  neighbouring turns meet. They leave marks about 0.05 mm wide, 0.14 % of the area in all. A 0.2 mm cell there loses
+  at most 37 % of its bytes, not all.
+- **Speed.** About 1,100 processor seconds for the whole image (measured on samples), shared by the workers, plus
+  one to two minutes of planning and the time the disk needs for 25 GB. Memory: about 400 MB per worker at most.
+
+Brightness against the bottom patch on BD (computed, word grid included). The bytes are 0.894 µm long, not 2.1 µm, so
+the sides fade less than on DVD:
+
+| turn error | 20° | 30° | 45° | 60° |
+|---|---|---|---|---|
+| none | 0.98 | 0.95 | 0.91 | 0.87 |
+| σ 0.3 µm | 0.95 | 0.90 | 0.81 | 0.73 |
+| σ 0.6 µm | 0.87 | 0.75 | 0.56 | 0.42 |
+| σ 1.0 µm | 0.71 | 0.48 | 0.23 | 0.11 |
+| adding up, 0.3 µm per turn | 0.67 | 0.44 | 0.24 | 0.16 |
+
+3.5 mm of head shift in the photos is 0.041 µm of slip per turn (0.094 on DVD), because there are 2.3 times as many
+turns in a millimetre. Lamp, eye and the go or no-go rule stay as they are.
+
+`python scripts/sim_gate_disc_bd.py --preset my-stock.json` sends the image bytes of every cluster that crosses a
+sampled 0.2 mm cell through a model of the drive and sums the light. With `--iso gate-bd.iso` it reads them from a
+finished image.
+
+| zone | result (preset `bdr-cmcmag-cn2-corrected`, no turn error unless named) |
+|---|---|
+| Inner fan ring | η 0.66 at the bottom patch. Against it: ±30° 1.00 / 1.03, ±60° 0.91 / 0.93. With σ 0.6 µm: 0.79 / 0.82 and 0.46 / 0.47. |
+| Outer fan ring | η 0.73 at the bottom. ±30° 0.92 / 0.90, ±60° 0.85 / 0.89. With σ 0.6 µm: 0.72 / 0.71 and 0.42 / 0.45. One cell per patch, so a few percent up or down is chance. |
+| Control ring | 0.7 % of the bottom patch. Dark. |
+| Sectors | 21 sampled cells in A to D keep 97 % of the planned light (worst 90 %). Unlit views get at most 0.8 % of a lit view. |
+
+| shown by calculation | not shown until a disc is burned |
+|---|---|
+| each chosen byte ends up at its planned place, if the preset and the standard's interleave are right | that the drive's first byte and the preset match this disc |
+| fan, control ring and sectors send light where the plan says | that bytes 9E and 22 look different enough. Only their run lengths differ (2T/3T against 6T). |
+| parity, BIS and EDC cost about as much light as the DVD's | that parity bytes behave like random light, as assumed here |
+| | the turn error of the drive, and how bright it is |
+
+**"Choosing the parity" is not done.** Another maker reports a visible gain from it, without numbers, and it is not
+clear whether ECC parity or mark/space polarity is meant. ECC parity follows from the data and the drive picks the
+polarity, so neither is free for an image file.
 
 ## Staged plan
 
@@ -438,7 +497,7 @@ Stage 2 can swap places with stage 3. If D fails on DVD-R, do stage 2 first.
 | 4 | Views of a model on a yaw × pitch grid | `app/mesh_render.py`, `app/splat_render.py`, offload | M | 99 small renders per disc |
 | 5 | Option in the app: UI, REST, MCP, worker lists | `app/server.py`, `app/mcp_tools.py`, `app/static/`, `app/render_worker.py`, `worker/holoburn_worker.py`, `tests/test_mcp_parity.py` | M | low |
 | 6 | Preview: what one eye sees, by head position | `app/holo_preview.py`, the simulator's fast model | M | must not promise more light than the disc gives |
-| 7 | BD: bytes 9E/22, real interleave, choosing the parity | engine layout, `app/bluray.py` | L | highest: BD calibration must cover the picture |
+| 7 | BD: bytes 9E/22, real interleave, choosing the parity. Test part done: the gate disc image | `app/full_parallax_bd.py`; later the engine layout, `app/bluray.py` | L | highest: BD calibration must cover the picture |
 
 - **Before a GO, build only 1, 2 and 3.** The fan rings alone need no planner. They are a small change to the Direction
   Test layout, if the owner wants the cheapest possible first disc. But that disc says nothing about brightness.
@@ -455,7 +514,8 @@ Stage 2 can swap places with stage 3. If D fails on DVD-R, do stage 2 first.
 5. **White light** mixes the up/down rows of the full design (34 % on DVD). It needs a green lamp, or way A.
 6. **BD calibration.** The recorded BD fit covers only 38 to 49 mm and cannot be used.
 7. **Model gaps.** Mark/land polarity and real mark shapes are not modelled. They change brightness, not direction. The
-   simulator still treats the BD interleave as a random 13 % of lost data.
+   simulator `sim_full_parallax.py` still treats the BD interleave as a random 13 % of lost data;
+   `sim_gate_disc_bd.py` uses the real one.
 
 # Build notes
 

@@ -176,8 +176,34 @@ D. TWO EYES: three patches. Both eyes 3.5 cm toward you, about 6.5 cm apart. Clo
 """
 
 
+BD_NOTE = """
+BLU-RAY: WHAT IS DIFFERENT
+Lamp, eye and head positions are the same as for the DVD. The bytes are shorter, so the sides fade less.
+- Before burning: a rewritable disc must be formatted WITHOUT spare areas (12,219,392 sectors, 25.03 GB).
+  With spare areas the whole picture sits in the wrong place.
+- Fan patches against the bottom one, in a photo:
+      turns line up        30 degrees to the side 0.95   60 degrees 0.87
+      0.6 um random error  30 degrees 0.75               60 degrees 0.42
+      1.0 um random error  30 degrees 0.48               60 degrees 0.11
+- If one side lights with the head nearer and the other side with it further away, the preset is a little off:
+  3.5 mm of head shift is 0.041 um per turn.
+- Hair-thin dark marks (about 0.05 mm) at 34.2 and 45.6 mm from the middle are not a fault. The disc's own error
+  correction lines up from turn to turn there.
+
+WHAT MEANS GO (green LED)
+GO:       both 30 degree patches (left AND right) are at least 1/3 as bright as the bottom one,
+          AND the bottom left square of sector A (25 directions) is visible,
+          AND in sector B the cross moves against the frame left/right and toward/away.
+NO-GO:    the 20 degree patches are dark while the bottom one is clear, or they smear over all five photos.
+REPEAT:   the control ring at the rim lights like the fan, or nothing lights at all. Then check the format and
+          the preset first.
+A rewritable Blu-ray may be dim all over. That alone says nothing about a write-once BD-R: judge the patches
+against each other, not against a DVD. If the disc is clear, a BD-R is worth burning.
+"""
+
+
 def viewer_note(medium: Medium = DVD) -> str:
-    return VIEWER_NOTE.format(medium=medium.name)
+    return VIEWER_NOTE.format(medium=medium.name) + (BD_NOTE if medium.atlas_id == 2 else "")
 
 
 def main(argv=None):
