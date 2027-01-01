@@ -61,9 +61,11 @@ button.small { font-size: .95rem; padding: 0 1rem; min-height: 2.75rem; }
 code { font: .875em/1.5 var(--mono); color: var(--strong); background: var(--mark); padding: .12em .36em; border-radius: 5px; overflow-wrap: break-word; }
 pre { margin: 0; background: var(--code); border: 1px solid var(--border); border-radius: 10px; padding: 1rem 1.15rem; overflow-x: auto; }
 pre code { background: none; padding: 0; overflow-wrap: normal; font-size: .84rem; line-height: 1.6; }
-.code { position: relative; }
-.code pre { padding-top: 3.3rem; } /* the Copy button's own row: it never covers the command */
-.code .copy { position: absolute; top: .4rem; right: .4rem; min-width: 4.2rem; min-height: 2.5rem; font-size: .9rem; padding: 0 .8rem; background: var(--surface); }
+/* The Copy button has its own column, so it never covers a command. Its top margin centres it in a one-line block
+   (3.75rem high); a longer block keeps it in the top corner. */
+.code { --copy: 2.5rem; display: flex; align-items: flex-start; gap: .4rem; background: var(--code); border: 1px solid var(--border); border-radius: 10px; }
+.code pre { flex: 1; min-width: 0; border: 0; background: none; }
+.code .copy { flex: none; min-width: 4.2rem; min-height: var(--copy); margin: calc((3.75rem - var(--copy)) / 2) .5rem 0 0; font-size: .9rem; padding: 0 .8rem; background: var(--surface); }
 
 /* The header, the same on every page. It stays on top, and nothing on the page goes above it but the search. */
 .top { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: .25rem; min-height: var(--top); padding: .4rem var(--edge) calc(.4rem + 3px); background: var(--bg); }
@@ -123,7 +125,7 @@ dialog.search .status { margin: 0; padding: 1rem 1.2rem; color: var(--muted); }
 
 @media (max-width: 1180px) { .find kbd { display: none; } }
 @media (max-width: 1160px) { .find span { display: none; } .main-nav a { padding: 0 .5rem; font-size: .97rem; } .top .find { margin-left: .25rem; } }
-@media (pointer: coarse) { .code .copy { min-height: 2.75rem; } }
+@media (pointer: coarse) { .code { --copy: 2.75rem; } }
 
 /* Small screens: the links and the guide pages move into a menu. Without JavaScript the menu stays open above the page. */
 @media (max-width: 1020px) {

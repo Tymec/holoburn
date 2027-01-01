@@ -41,19 +41,15 @@ input[type="range"]::-moz-range-thumb { width: 18px; height: 18px; border-radius
 .install > div:not(.systems) { display: none; }
 .install:has(#os-linux:checked) .install-linux, .install:has(#os-mac:checked) .install-mac, .install:has(#os-win:checked) .install-win { display: block; }
 .install pre { white-space: pre-wrap; overflow-wrap: anywhere; padding: .9rem 1rem; }
-/* one line: the Copy button stands beside the command, not in a row of its own */
-.install .code { display: flex; align-items: center; background: var(--code); border: 1px solid var(--border); border-radius: 10px; }
-.install .code pre { flex: 1; min-width: 0; border: 0; background: none; }
-.install .code .copy { position: static; flex: none; margin-right: .4rem; }
+/* one command, however it wraps: the Copy button stays level with its middle */
+.install .code { align-items: center; }
+.install .code .copy { margin-top: 0; }
 .install p { margin-top: .6rem; }
 .install p a:last-child { white-space: nowrap; }
 html:not(.js) .install .copy { display: none; }
-/* a phone: the command gets the whole width, and the button goes under it */
 @media (max-width: 600px) {
-  .install .code { flex-direction: column; align-items: stretch; }
-  .install .code pre { padding: .9rem .8rem .4rem; }
+  .install .code pre { padding: .9rem .3rem .9rem .8rem; line-height: 1.25; }
   .install pre code { font-size: .76rem; }
-  .install .code .copy { align-self: flex-end; margin: 0 .4rem .4rem; }
 }
 
 /* How it works: always a dark room */
