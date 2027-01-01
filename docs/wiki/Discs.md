@@ -21,7 +21,7 @@ HoloBurn burns any disc you put in the drive: DVD-R, DVD+R, DVD-RW, DVD+RW, DVD-
 |---|---|
 | DVD-R or DVD+R, single layer | Ready. Best results so far. |
 | BD-R 25 GB HTL | Ready. See [Blu-ray](Blu-ray.md). |
-| DVD-RW, DVD+RW, DVD-RAM, BD-RE | Info: rewritable discs give a dimmer, lower-contrast image than write-once discs. If the disc already holds data it may need blanking first. HoloBurn does not erase or format discs. |
+| DVD-RW, DVD+RW, DVD-RAM, BD-RE | Info: rewritable discs give a dimmer, lower-contrast image than write-once discs. If the disc already holds data, burning overwrites it, or fails if the burn engine cannot write over it. HoloBurn does not erase or format discs. |
 | BD-R LTH | Info: untested for holograms, results may vary. |
 | DVD or BD dual layer | Info: untested for holograms, results may vary. |
 | BD-R formatted with spare areas | Info: the defect management can shift the picture, results may vary. |

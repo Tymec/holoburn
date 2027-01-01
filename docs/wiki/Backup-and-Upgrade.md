@@ -37,7 +37,7 @@ docker compose -f docker-compose.nodrive.yaml start
 
 Restore with `tar -xzf holoburn-backup.tar.gz`.
 
-The backup keeps no disc images. After a restore, a disc on the **ISOs & Burn** tab shows **Building…** although nothing is running. Open it, press **Reopen project** and then **Generate** to make the ISO again. Test pattern discs, Mixtape discs and discs made from a second picture, a separate depth map or your own frames can't be rebuilt. If you need those images, download them and keep them.
+The backup keeps no disc images. After a restore, a disc on the **ISOs & Burn** tab shows **Incomplete**. Open it, press **Reopen project** and then **Generate** to make the ISO again. Test pattern discs, Mixtape discs and discs made from a second picture, a separate depth map or your own frames can't be rebuilt. If you need those images, download them and keep them.
 
 ### The backup button
 

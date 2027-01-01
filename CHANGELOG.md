@@ -60,7 +60,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 ### Fixed
 
 - A double click on **Create Batch** makes one batch.
-- A disc image that is bigger than the disc in the drive can't be burned, and there is no override for it.
+- A disc image that is bigger than a blank disc in the drive can't be burned, and there is no override for it.
 - A batch total can't be set below the number of discs already logged.
 - Importing a file that is already in the Asset Library says so, instead of "Added".
 - A Project Name you type makes its own project. It no longer changes the asset's automatic project.
@@ -71,7 +71,7 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 - Phones: larger touch targets and no more overlapping lines in the disc log. Screen readers and keyboards: several fixes.
 - **BD-R pictures were written to the wrong places.** A BD-R drive reorders bytes as it writes, so parts of the picture landed 2 to 3 cm away.
 - A measured Blu-ray preset keeps full precision. Measure again if your picture came out twisted.
-- **Burning is safer.** No second burn is queued behind a running one. An approved burn goes only onto the disc you approved. A deleted or too large image is not burned. A drive that can't be checked refuses the burn.
+- **Burning is safer.** No second burn is queued behind a running one. An approved burn is refused if HoloBurn can see that the disc changed. A deleted or too large image is not burned. A drive that can't be checked refuses the burn.
 - **The batch count is right.** A burn that wrote nothing no longer uses up a blank. A burn cut off by a server stop is logged. Calibration, rewritable and wrong-type discs are counted correctly.
 - **A drive that stops answering** no longer leaves HoloBurn waiting, and Cancel stops a stuck burn or measurement.
 - A DVD burn no longer opens the tray by itself. Closing the tray has a fallback (not tried on a real drive).
