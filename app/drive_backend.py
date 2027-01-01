@@ -474,6 +474,28 @@ def real_devices(dev_dir: str = "/dev", disc_device: Optional[str] = None) -> li
     return sorted(found)
 
 
+# The empty folders the Dockerfile makes in /data, which a new named volume starts with.
+IMAGE_DIRS = frozenset({
+    "calibration", "uploads", "outputs", "Documents", "Documents/HoloStudio3D", "Documents/HoloStudio3D/Presets",
+    ".local", ".local/share", ".local/share/DiscImageStudio",
+})
+
+
+def data_entries(data: Path) -> list[str]:
+    """Names in the data folder that may be real data: everything but mock/ and the image's own folders while they
+    hold nothing else."""
+    if not data.exists():
+        return []
+
+    def from_image(p: Path) -> bool:
+        return not p.is_symlink() and p.is_dir() and p.relative_to(data).as_posix() in IMAGE_DIRS
+
+    return sorted(
+        p.name for p in data.iterdir()
+        if p.name != "mock" and not (from_image(p) and all(from_image(c) for c in p.rglob("*")))
+    )
+
+
 def startup_checks(
     data_dir: Union[str, Path],
     env: Optional[dict[str, str]] = None,
@@ -503,7 +525,7 @@ def startup_checks(
         )
     if not marker.exists():
         # The marker lets a seed wipe the folder, so it only goes into one that holds nothing (but the mock's own state).
-        found = sorted(p.name for p in data.iterdir() if p.name != "mock") if data.exists() else []
+        found = data_entries(data)
         if found:
             raise SystemExit(
                 f"HOLOBURN_MOCK=1 but {data} is not empty ({', '.join(found[:5])}{', ...' if len(found) > 5 else ''}) and has no "
