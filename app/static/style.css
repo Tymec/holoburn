@@ -1381,6 +1381,7 @@ label.btn.small, label.btn.btn-sm { height: var(--btn-h-sm); }
 }
 /* A confirmation is asked from inside other dialogs (Shader Library), and the sign-in covers everything. */
 #confirm-modal { z-index: 55; }
+#confirm-text { width: 100%; }
 #login-modal { z-index: 58; }
 .modal img { max-width: 95vw; max-height: 92vh; border-radius: var(--r-md); border: 1px solid var(--border); }
 #btn-img-close { position: absolute; top: var(--s3); right: var(--s3); cursor: pointer; }
@@ -2162,7 +2163,7 @@ body:has(main > .panel.active > .gen-screen) { padding-bottom: calc(var(--con-ba
   margin-bottom: 12px; padding: 12px;
   background: var(--surface2); border: 1px solid var(--border); border-radius: var(--r-md);
 }
-.batch-notes-input { flex: 1; min-width: 180px; }
+.batch-notes-input { flex: 1 0 100%; min-width: 0; }
 .batch-quick-bar {
   margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap;
@@ -5214,14 +5215,7 @@ body:not(:has(#tab-library.active)) .userscript-banner.is-offer { display: none;
   color: var(--text);
   font-weight: 600;
 }
-.file-drop-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  pointer-events: none;
-}
+.file-drop-input { display: none; } /* the drop box is the control: a hidden input cannot be focused inside it */
 .lib-stereo-layout-bar {
   flex-direction: column;
   align-items: flex-start;
@@ -5669,7 +5663,7 @@ html #job-history-select:not([multiple]) {
 .batch-log-head { display: flex; align-items: center; gap: var(--s2); min-width: 0; }
 .batch-log-head .dot { flex: none; }
 .batch-log-chain { font-size: var(--fs-sm); margin: 2px 0 0 18px; overflow-wrap: anywhere; }
-.batch-log-chain .batch-chip-name { display: inline; padding: 0; }
+.batch-log-chain .batch-chip-name { display: inline; height: auto; min-height: 0; padding: 0; }
 .batch-log-title { flex: 1 1 auto; min-width: 0; }
 .batch-log-time { margin-left: auto; }
 .batch-log-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2) var(--s2); min-width: 0; }
@@ -6025,4 +6019,16 @@ body.mock .rail { top: var(--mock-h); }
 /* A short window (200% zoom, a phone held sideways): the jump bar scrolls away instead of taking the form's room. */
 @media (max-height: 600px) {
   .insp-idx { position: static; }
+}
+
+/* The banner has its own install button */
+body:has(#userscript-banner:not(.hidden)) #btn-lib-install-us { display: none; }
+
+/* Phone: touch targets */
+@media (max-width: 760px) {
+  .pv-row input[type="range"] { height: 32px; }
+  button.row-name { min-height: 32px; }
+  #preset-problems summary { min-height: 32px; line-height: 32px; }
+  .pill-btn[data-folder] { min-height: 36px; }
+  .tag-input .tag-input-field, .lib-meta-fields .tag-input .tag-input-field { height: 32px; }
 }

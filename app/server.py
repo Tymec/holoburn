@@ -556,6 +556,7 @@ def _ensure_unique_project_slug(name: str, fallback: str, exclude_id: Optional[s
 
 # Output folders made by the request being handled, for _drop_output_on_error.
 _claimed_outputs: contextvars.ContextVar[Optional[list[Path]]] = contextvars.ContextVar("claimed_outputs", default=None)
+_CLAIMED_NOW: set[str] = set()  # output folders of build requests that have not started their job yet
 
 
 BUILDING = ".building"  # in an output folder until its build succeeds; an ISO next to it is not finished
@@ -581,6 +582,7 @@ def _claim_output_dir(out_dir: Path) -> Path:
     claimed = _claimed_outputs.get()
     if claimed is not None:
         claimed.append(out_dir)
+        _CLAIMED_NOW.add(out_dir.name)
     return out_dir
 
 
@@ -604,6 +606,7 @@ def _drop_output_on_error(endpoint: Any) -> Any:
                 shutil.rmtree(d, ignore_errors=True)
             raise
         finally:
+            _CLAIMED_NOW.difference_update(d.name for d in claimed)
             _claimed_outputs.reset(token)
 
     return wrapper
@@ -8423,6 +8426,8 @@ async def list_outputs() -> dict[str, Any]:
                 "library_item_exists": lib_exists,
                 "has_project": (d / "project.json").is_file(),
                 "unfinished": unfinished,
+                "building": d.name in _CLAIMED_NOW
+                or any(j.finished_at is None and j.meta.get("output_dir") == d.name for j in list(JOBS.values())),
                 "unfinished_bytes": sum(p.stat().st_size for p in d.glob("*.iso")) if unfinished else 0,
                 "iso_removed": iso_removed,
                 "iso_removed_at": meta.get("iso_deleted_at") if iso_removed else None,

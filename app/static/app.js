@@ -88,6 +88,7 @@ function confirmDialog({ title = "Confirm Action", alertHtml = "", details = "",
   if (askText) {
     $("#confirm-text-label").textContent = askText.label;
     $("#confirm-text").value = askText.value;
+    $("#confirm-text").maxLength = askText.maxLength || 64;
     setTimeout(() => { $("#confirm-text").focus(); $("#confirm-text").select(); }, 0);
   }
   $("#btn-confirm-cancel").textContent = cancelText;
@@ -2307,7 +2308,7 @@ async function loadPresets() {
   list.querySelectorAll(".preset-rename-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const file = btn.dataset.id.startsWith("file:") ? " This renames the whole file, with every preset in it." : "";
-      const next = prompt("New preset name:" + file, btn.dataset.name || btn.dataset.id);
+      const next = await confirmDialog({ title: "Rename Preset", alertHtml: "Type a new name." + file, okText: "Rename", askText: { label: "Preset Name", value: btn.dataset.name || btn.dataset.id, maxLength: 120 } });
       if (!next || !next.trim()) return;
       const fd = new FormData();
       fd.append("preset_id", btn.dataset.id);
@@ -3364,7 +3365,7 @@ function renderOutputs() {
     const kind = escapeHtml(outKind(it));
     const size = it.iso_name ? fmtBytes(it.size_bytes) : (it.iso_removed ? `${fmtBytes(it.iso_removed_bytes)} freed` : it.unfinished ? fmtBytes(it.unfinished_bytes) : "—");
     const audio = audioCdText(it);
-    const statusText = it.iso_name ? (audio ? "Ready to burn" : mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : it.unfinished ? "Unfinished" : "Building…");
+    const statusText = it.iso_name ? (audio ? "Ready to burn" : mx ? "Hybrid ISO" : "ISO ready") : (it.iso_removed ? "ISO deleted" : it.unfinished ? "Unfinished" : it.building ? "Building…" : "Incomplete");
     const media = outIsCd(it)
       ? `<span class="iso-media-badge is-cd">CD-R</span>`
       : bdr
@@ -3381,7 +3382,7 @@ function renderOutputs() {
         <td class="col-mid">${kind}${audio ? `<span class="muted out-audio">${audio}</span>` : ""}</td>
         <td class="col-mid out-size">${size}</td>
         <td class="opt">${it.preset ? `<span class="tag">${escapeHtml(it.preset)}</span>` : ""}</td>
-        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed || it.unfinished ? "warn" : "run")}">${statusText}</span></td>
+        <td class="col-mid"><span class="out-st ${it.iso_name ? "ok" : (it.iso_removed || it.unfinished || !it.building ? "warn" : "run")}">${statusText}</span></td>
         <td class="ac">
           ${it.iso_name && !audio ? `<a class="btn secondary small" href="/api/outputs/${encodeURIComponent(it.id)}/file/${encodeURIComponent(it.iso_name)}" download>Download</a>` : ""}
           ${!isCalibrationIso(it) ? `<button type="button" class="btn secondary small" data-out-rename="${id}" data-name="${name}">Rename</button>` : ""}
@@ -3711,8 +3712,8 @@ window.burnItem = async (id, isoName, mediaType = "dvd") => {
 };
 
 window.renameItem = async (id, currentName) => {
-  const next = prompt("New name for this ISO:", currentName || "");
-  if (next === null) return;
+  const next = await confirmDialog({ title: "Rename ISO", alertHtml: "Type a new name.", okText: "Rename", askText: { label: "ISO Name", value: currentName || "", maxLength: 120 } });
+  if (!next) return;
   const trimmed = next.trim();
   if (!trimmed || trimmed === currentName) return;
   const fd = new FormData();
@@ -13316,7 +13317,7 @@ function renderMiniFrameStrip(container, item) {
   container.classList.remove("hidden");
   container.innerHTML = frames.map((f) => `
     <div class="mini-frame-thumb" title="${escapeHtml(f.label)}">
-      <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.label)}" loading="lazy" decoding="async" />
+      <img src="${escapeHtml(f.url)}" alt="" loading="lazy" decoding="async" />
       <span>${escapeHtml(f.label)}</span>
     </div>
   `).join("");
@@ -13740,7 +13741,7 @@ function renderLibImageAndCompoundPanels(item) {
       if (frames.length) {
         strip.innerHTML = frames.map((f, idx) => `
           <button type="button" class="lib-strip-item${idx === 0 ? " active" : ""}" data-strip-url="${escapeHtml(f.url)}">
-            <img src="${escapeHtml(f.url)}" alt="${escapeHtml(f.label)}" loading="lazy" decoding="async" />
+            <img src="${escapeHtml(f.url)}" alt="" loading="lazy" decoding="async" />
             <span>${escapeHtml(f.label)}</span>
           </button>
         `).join("");
@@ -15451,8 +15452,9 @@ function initLibrary() {
   });
   $("#btn-holo-clear-lib")?.addEventListener("click", () => clearLibrarySelectionOnTab("hologram"));
   $("#btn-holo-save-profile")?.addEventListener("click", async () => {
-    const pname = prompt("Profile name for this model:", `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`);
-    if (pname !== null) {
+    const suggested = `View ${$("#form-hologram")?.querySelector('[name="views"]')?.value || 3} · Yaw ${$("#form-hologram")?.querySelector('[name="yaw"]')?.value || 0}°`;
+    const pname = await confirmDialog({ title: "Save Profile", alertHtml: "Name this profile for the model.", okText: "Save", askText: { label: "Profile Name", value: suggested, maxLength: 120 } });
+    if (pname) {
       await saveProfileForCurrentLibraryItem(pname);
     }
   });
@@ -16812,7 +16814,7 @@ function renderProjectsGrid() {
   });
   grid.querySelectorAll("[data-rename-proj]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const next = prompt("Rename project:", btn.dataset.name || "");
+      const next = await confirmDialog({ title: "Rename Project", alertHtml: "Type a new name.", okText: "Rename", askText: { label: "Project Name", value: btn.dataset.name || "", maxLength: 120 } });
       if (!next || !next.trim()) return;
       try {
         const res = await fetch(`/api/projects/${encodeURIComponent(btn.dataset.renameProj)}`, {
@@ -20048,12 +20050,12 @@ function enhanceFileInput(input) {
   input.dataset.dropEnhanced = "1";
   const multiple = input.multiple;
   const caption = captionOf(input.closest("label"));
-  const prompt = multiple ? "Drop files here or browse" : "Drop a file here or browse";
+  const prompt = multiple ? "Drop files or browse" : "Drop file or browse";
   const drop = document.createElement("div");
   drop.className = "file-drop";
   drop.tabIndex = 0;
   drop.setAttribute("role", "button");
-  drop.innerHTML = `<svg class="ico ico-sm"><use href="#i-upload"/></svg><span class="file-drop-text">${multiple ? "Drop files or browse" : "Drop file or browse"}</span><span class="file-drop-name"></span>`;
+  drop.innerHTML = `<svg class="ico ico-sm"><use href="#i-upload"/></svg><span class="file-drop-text">${prompt}</span><span class="file-drop-name"></span>`;
   input.parentNode.insertBefore(drop, input);
   drop.appendChild(input);
   input.classList.add("file-drop-input");
@@ -20318,7 +20320,10 @@ function syncPickerButton(slot) {
     }
   }
   const btn = slot.querySelector(".picker-slot-btn");
-  if (btn) btn.textContent = has ? "Change" : "Pick";
+  if (btn) {
+    btn.textContent = has ? "Change" : "Pick";
+    btn.setAttribute("aria-label", `${btn.textContent}: ${slot.getAttribute("aria-label")}`); // the name starts with what the button says
+  }
 }
 
 function initPickerButtons() {

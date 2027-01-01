@@ -59,6 +59,9 @@ All notable changes to HoloBurn (called HoloDisc Studio up to 1.2.1) are listed 
 
 ### Fixed
 
+- An ISO that no job is building any more now says **Incomplete** on ISOs & Burn, not "Building…" for ever.
+- Renaming an ISO, project or preset, and naming a model profile, uses a HoloBurn dialog instead of the browser's prompt.
+- Phones: larger touch targets and no more overlapping lines in the disc log. Screen readers and keyboards: several fixes.
 - **BD-R pictures were written to the wrong places.** A BD-R drive reorders bytes as it writes, so parts of the picture landed 2 to 3 cm away.
 - A measured Blu-ray preset keeps full precision. Measure again if your picture came out twisted.
 - **Burning is safer.** No second burn is queued behind a running one. An approved burn goes only onto the disc you approved. A deleted or too large image is not burned. A drive that can't be checked refuses the burn.
