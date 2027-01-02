@@ -28,6 +28,9 @@ TOOLS = ("sh", "cat", "uname", "sed", "grep", "tail", "tr", "rm", "mkdir", "head
          "curl", "sleep", "env", "ipconfig")  # wget: see the proxy test
 POWERSHELLS = [found for p in ("pwsh", "powershell") if (found := shutil.which(p))]  # full paths: the tests change PATH
 posix = pytest.mark.skipif(os.name == "nt", reason="install.sh is for Linux and macOS")
+# install.sh asks a port with curl or wget; without either (python:slim images) it cannot tell what answers there
+HTTP_CLIENT = bool(shutil.which("curl") or shutil.which("wget"))
+needs_http = pytest.mark.skipif(not HTTP_CLIENT, reason="needs curl or wget")
 LINUX = sys.platform == "linux"  # only there install.sh offers a disc drive
 linux = pytest.mark.skipif(not LINUX, reason="a disc drive is offered on Linux only")
 powershell = pytest.mark.parametrize("shell", POWERSHELLS or [pytest.param("", marks=pytest.mark.skip("no PowerShell"))])
@@ -219,6 +222,7 @@ def test_every_question_on_a_terminal(box, tmp_path):
 
 
 @posix
+@needs_http
 def test_taken_port_asks_again(box):
     with socket.socket() as other:
         other.bind(("127.0.0.1", 0))
@@ -323,7 +327,7 @@ def test_the_folder_of_an_existing_install_is_the_default(box):
     ({"FAKE_DOWN": "Cannot connect to the Docker daemon"}, "not running"),
     ({"FAKE_DOWN": "permission denied while trying to connect"}, "docker group"),
     ({"FAKE_PULL_FAIL": 1}, "download failed"),
-    ({"FAKE_NO_APP": 1, "HOLOBURN_WAIT": 1}, "does not answer"),
+    pytest.param({"FAKE_NO_APP": 1, "HOLOBURN_WAIT": 1}, "does not answer", marks=needs_http),
 ])
 def test_docker_problems_say_what_to_do(box, env, words):
     done = box.run("--yes", "--port", str(box.port), **env)
@@ -512,7 +516,7 @@ def test_ps1_every_question(box, shell):
     ({"FAKE_DOWN": "Cannot connect"}, "not running"),
     ({"FAKE_OSTYPE": "windows"}, "Linux containers"),
     ({"FAKE_PULL_FAIL": 1}, "download failed"),
-    ({"FAKE_NO_APP": 1, "HOLOBURN_WAIT": 1}, "does not answer"),
+    pytest.param({"FAKE_NO_APP": 1, "HOLOBURN_WAIT": 1}, "does not answer", marks=needs_http),
 ])
 def test_ps1_docker_problems_say_what_to_do(box, shell, env, words):
     done = box.ps(shell, "-Yes", "-Port", str(box.port), **env)
